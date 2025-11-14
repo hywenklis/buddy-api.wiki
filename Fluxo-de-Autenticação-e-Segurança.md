@@ -41,3 +41,28 @@ sequenceDiagram
     CM-->>AC: void
     
     AC-->>C: 200 OK (Body: tokens, Perfis | Header: Set-Cookie)
+```
+
+Componentes Chave
+1. JwtAuthenticationFilter (O Guarda)
+Este filtro é o "guarda" em cada requisição autenticada.
+
+Ele primeiro tenta extrair o JWT do header Authorization: Bearer ....
+
+Se falhar, ele tenta extrair o JWT do cookie access_token.
+
+Se encontrar um token, ele o valida usando JwtUtil e define o Authentication no SecurityContextHolder.
+
+2. CookieManager (O Gerenciador de Cookies)
+Chamado pelo AuthController nos endpoints de login e refresh.
+
+Sua função é decidir se os cookies devem ser setados.
+
+3. ClientTypeDetector (O Detector)
+Usado pelo CookieManager, este detector lê o header Origin da requisição.
+
+Ele compara o Origin com a lista auth.allowed-origins do application.yml.
+
+Se a origem for WEB ou TOOLS: O CookieManager seta os cookies HttpOnly.
+
+Se a origem for MOBILE ou UNKNOWN: O CookieManager invalida quaisquer cookies, forçando o cliente a usar os tokens do corpo da resposta.
