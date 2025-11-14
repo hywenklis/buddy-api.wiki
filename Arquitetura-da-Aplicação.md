@@ -1,5 +1,3 @@
-# Arquitetura da Aplicação
-
 A arquitetura do Buddy API é uma **Arquitetura em Camadas por Domínio** (Layered Architecture by Domain). Ela é implementada como um **Monolito com Separação por Pacotes** (Package-by-Domain).
 
 Esta abordagem é fortemente inspirada na Arquitetura Hexagonal (Portas e Adaptadores) e na Arquitetura Limpa (Clean Architecture), mas aplicada de forma pragmática e comum em ecossistemas Spring.
