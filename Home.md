@@ -1,22 +1,73 @@
-# Bem-vindo à Wiki do Buddy API!
+# 🐾 Buddy API - Wiki
 
-Esta Wiki serve como a documentação técnica central para o projeto Buddy API. O objetivo é fornecer a todos os contribuidores, novos e antigos, uma compreensão clara da nossa arquitetura, fluxos de dados e decisões de design.
+Bem-vindo à documentação técnica do **Buddy API**, a API que conecta abrigos e adotantes para promover a adoção responsável de animais! Esta wiki é o coração da colaboração – explore, aprenda e contribua! 🌟
 
-O `README.md` principal é nosso "cartão de visitas". **Esta Wiki é nosso manual de engenharia.**
+---
 
-## Navegação
+## 🚀 Visão Geral
 
-Para entender o projeto, recomendamos a leitura na seguinte ordem:
+A **Buddy API** é uma aplicação backend construída com **Java** e **Spring Boot**, projetada para facilitar a adoção de pets. Nossa arquitetura é baseada em **Arquitetura em Camadas por Domínio**, inspirada em **Hexagonal** e **Clean Architecture**, com suporte a modelos legados (V1) e modernos (V2).
 
-1.  **[Arquitetura da Aplicação](https://github.com/hywenklis/buddy-api/wiki/Arquitetura-da-Aplicação)**
-    * Uma visão de alto nível de como o projeto é estruturado (Arquitetura Hexagonal).
-2.  **[Modelo de Dados e Evolução](https://github.com/hywenklis/buddy-api/wiki/Modelo-de-Dados-e-Evolução)**
-    * Diagramas e explicações do nosso schema de banco de dados, incluindo a migração do V1 para o V2.
-3.  **[Fluxo de Autenticação e Segurança](https://github.com/hywenklis/buddy-api/wiki/Fluxo-de-Autenticação-e-Segurança)**
-    * Como o JWT, Cookies, Spring Security e detecção de origem funcionam juntos.
-4.  **[Fluxo de Verificação de E-mail](https://github.com/hywenklis/buddy-api/wiki/Fluxo-de-Verificação-de-E-mail)**
-    * Um mergulho profundo em nosso fluxo assíncrono de ponta a ponta, envolvendo Redis e integrações.
-5.  **[Integrações (Manager API)](https://github.com/hywenklis/buddy-api/wiki/Integrações-(Manager-API))**
-    * Como funciona nossa camada "Anti-Corrupção" para falar com APIs externas, incluindo cache de token.
-6.  **[Débitos Técnicos e Evoluções](https://github.com/hywenklis/buddy-api/wiki/Débitos-Técnicos-e-Evoluções)**
-    * Uma lista de melhorias planejadas e débitos técnicos que precisamos resolver.
+- **Status Atual**: Em evolução, com migrações em andamento.
+- **Contribua**: [Abra uma issue](https://github.com/hywenklis/buddy-api/issues/new) ou veja os [débitos técnicos](#débitos-técnicos).
+
+---
+
+## 📋 Sumário Interativo
+
+Clique nos links abaixo para explorar a wiki:
+
+- [Arquitetura da Aplicação](#arquitetura)
+- [Modelo de Dados e Evolução](#modelo-de-dados)
+- [Integrações (Manager API)](#integrações)
+- [Débitos Técnicos e Evoluções](#débitos-técnicos)
+- [Como Contribuir](#como-contribuir)
+- [Feedback e FAQ](#feedback)
+
+---
+
+## 🌐 Navegação Visual
+
+### Arquitetura
+![Arquitetura](https://via.placeholder.com/400x200?text=Diagrama+Arquitetura)  
+[Detalhes da Arquitetura](#arquitetura) | Veja o [diagrama interativo](#diagrama-arquitetura).
+
+### Modelo de Dados
+![Modelo V2](https://via.placeholder.com/400x200?text=Modelo+V2)  
+[Explore o Modelo V2](#modelo-de-dados) | Confira a [migração](#migração).
+
+### Integrações
+![Fluxo Manager API](https://via.placeholder.com/400x200?text=Fluxo+Manager+API)  
+[Saiba mais](#integrações) | Teste no [Swagger](#swagger).
+
+### Débitos Técnicos
+![Débitos](https://via.placeholder.com/400x200?text=Débitos+Técnicos)  
+[Veja a lista](#débitos-técnicos) | [Contribua](#contribuir).
+
+---
+
+## 🔧 Seções Detalhadas
+
+### Arquitetura
+A arquitetura é um **monolito com separação por pacotes**, com o domínio no centro.  
+[Diagrama Interativo](#diagrama-arquitetura):  
+```mermaid
+graph TD
+    subgraph Camada_Adaptadores
+        A[Camada Web @RestController]
+        B[Integrações @FeignClient]
+    end
+    subgraph Camada_Dominio
+        C[Domínio Serviços, Entidades]
+    end
+    subgraph Camada_Commons
+        D[Infraestrutura Exceções, Configs]
+    end
+    A -->|Chama| C
+    B -->|Implementa| C
+    A -->|Depende| D
+    B -->|Depende| D
+    style A fill:#D6EAF8,stroke:#333
+    style B fill:#D5F5E3,stroke:#333
+    style C fill:#F9E79F,stroke:#333
+    style D fill:#EAECEE,stroke:#333
