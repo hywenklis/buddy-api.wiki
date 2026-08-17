@@ -17,9 +17,10 @@ A **Buddy API** é uma aplicação backend construída com **Java** e **Spring B
 
 Clique nos links abaixo para explorar a wiki:
 
-- [Arquitetura da Aplicação](#arquitetura)
-- [Modelo de Dados e Evolução](#modelo-de-dados)
-- [Integrações (Manager API)](#integrações)
-- [Débitos Técnicos e Evoluções](#débitos-técnicos)
+- [Arquitetura da Aplicação](Arquitetura-da-Aplicação)
+- [Cache e Serialização (Redis)](Cache-e-Serializacao)
+- [Modelo de Dados e Evolução](Modelo-de-Dados-e-Evolução)
+- [Integrações (Manager API)](Integrações-(Manager-API))
+- [Débitos Técnicos e Evoluções](Débitos-Técnicos-e-Evoluções)
 - [Como Contribuir](#como-contribuir)
 - [Feedback e FAQ](#feedback)
