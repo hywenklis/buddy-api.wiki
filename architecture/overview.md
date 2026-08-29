@@ -1,78 +1,86 @@
-# 🏛️ Arquitetura da Aplicação — Visão Geral
+# Arquitetura da Aplicação (Visão Geral)
 
-A **Buddy API** adota uma **Arquitetura em Camadas por Domínio** (Package-by-Domain) estruturada como um **Monolito Modular** com limites estritos inspirados na **Clean Architecture** e **Arquitetura Hexagonal (Portas e Adaptadores)**, balanceadas para o ecossistema moderno **Java 21** e **Spring Boot 4.0.1**.
+O backend do Buddy API é construído em Java 21 e Spring Boot 4.0.1. A estrutura adota o padrão Package-by-Domain com isolamento em camadas, organizando o código em torno de regras de negócio em vez de tipos técnicos de arquivo.
 
----
+## Divisão de Camadas e Responsabilidades
 
-## 📐 Princípios Arquiteturais Centrais
+O fluxo de dados segue uma direção única, da borda para o núcleo de domínio:
 
-1. **Separação Rígida de Camadas:**
-   - **Camada Web (`web`):** Adaptador primário. Gerencia requisições HTTP REST, mapeamento DTO via MapStruct e documentação OpenAPI.
-   - **Camada de Domínio (`domains`):** Núcleo agnóstico. Encapsula regras de negócio, serviços, entidades JPA e repositórios.
-   - **Camada de Integrações (`integrations`):** Adaptador secundário com Anti-Corruption Layer (ACL) para serviços externos (OpenFeign).
-   - **Camada Commons (`commons`):** Infraestrutura técnica transversal (segurança, cache, rate limit, handlers de exceção).
-2. **Inversão de Controle e Injeção por Construtor:**
-   - Toda dependência é final e injetada via construtor público (`@RequiredArgsConstructor` do Lombok).
-   - Interfaces MapStruct configuradas com `injectionStrategy = InjectionStrategy.CONSTRUCTOR`.
-3. **Isolamento de Comunicação Inter-Domínio:**
-   - Serviços de um domínio não podem acessar diretamente repositórios JPA de outro domínio.
-   - Toda interação cruzada ocorre exclusivamente através de interfaces de serviço públicas (ex.: `CreatePetV2Impl` utiliza `FindAccount` e `FindProfile`, nunca repositórios JPA externos).
-4. **Imutabilidade e Records:**
-   - Todas as classes de Request, Response e o encapsulador de paginação `PageResponse<T>` são Java Records imutáveis.
+```
+[Cliente HTTP] 
+      │
+      ▼
+[web] ───────── Controllers REST, DTOs (Records) e Mappers MapStruct
+      │
+      ▼
+[domains] ───── Interfaces de Serviço (Portas), Implementações, Entidades JPA e Repositórios
+      │
+      ▼
+[integrations] ─ Clientes OpenFeign e Anti-Corruption Layer (ACL)
+```
 
----
+### 1. Camada Web (`com.buddy.api.web`)
+- Recebe requisições HTTP REST e aplica validação inicial com Bean Validation (Jakarta Validation).
+- Converte DTOs de entrada (`*Request`) para modelos internos de domínio usando interfaces MapStruct.
+- Não contém regras de negócio ou cálculos. Sua função é validar contratos, repassar dados para o domínio e devolver a resposta formatada (`*Response` ou `PageResponse<T>`).
+- Todas as injeções de dependência são feitas via construtor com campos `final`. Mappers usam `@Mapper(componentModel = "spring", injectionStrategy = InjectionStrategy.CONSTRUCTOR)`.
 
-## 🗺️ Diagrama Estrutural da Arquitetura
+### 2. Camada de Domínio (`com.buddy.api.domains`)
+- Contém a lógica de negócio pura, entidades JPA e contratos de persistência.
+- Cada subpacote (`account`, `pet`, `shelter`, `profile`, `adoption`, `terms`) funciona como um módulo isolado.
+- **Regra de Isolamento Inter-Domínio:** Um serviço de um domínio nunca injeta repositórios JPA de outro domínio. Quando um fluxo precisa de dados externos (por exemplo, `CreatePetV2Impl` precisando validar se a conta está ativa), a chamada é feita através da interface de serviço pública (`FindAccount`), nunca via `AccountRepository`.
+
+### 3. Camada de Integrações (`com.buddy.api.integrations`)
+- Implementa o padrão Anti-Corruption Layer (ACL).
+- Isola a aplicação de contratos de APIs externas (como a Manager API para envio de e-mails), traduzindo exceções e estruturas externas para tipos internos do Buddy API.
+- Utiliza OpenFeign com decodificadores de erro dedicados (`CustomErrorDecoder`).
+
+### 4. Camada Commons (`com.buddy.api.commons`)
+- Infraestrutura técnica transversal: segurança (filtros JWT, CORS), interceptors de rate limit, configuração de cache Redis e handlers globais de erro (`GlobalExceptionHandler`).
+
+## Diagrama da Arquitetura
 
 ```mermaid
 graph TD
-    subgraph Adaptadores_Primarios["Camada Web (@RestController)"]
-        Controllers["Controllers REST (ex: PetV2Controller)"]
-        WebMappers["MapStruct Mappers (Constructor Injection)"]
-        WebRecords["Requests, Responses & PageResponse<T>"]
+    subgraph WebLayer["Camada Web (com.buddy.api.web)"]
+        Controllers["@RestController (ex: PetV2Controller)"]
+        Mappers["MapStruct Mappers"]
+        Contracts["Records DTO & PageResponse"]
     end
 
-    subgraph Dominio_Nucleo["Camada de Domínio (Business Core)"]
-        ServicePorts["Portas / Interfaces de Serviço (ex: FindAccount, CreatePetV2)"]
-        DomainServices["Implementações de Domínio (ex: CreatePetV2Impl)"]
-        DomainEntities["Entidades JPA (ex: PetV2Entity)"]
-        DomainRepositories["Repositórios JPA & Specifications"]
+    subgraph DomainLayer["Camada de Domínio (com.buddy.api.domains)"]
+        ServiceInterfaces["Portas de Entrada (ex: CreatePetV2, FindAccount)"]
+        ServiceImplementations["Domain Services (ex: CreatePetV2Impl)"]
+        JPAEntities["Entidades JPA (ex: PetV2Entity)"]
+        JPARepositories["Spring Data Repositories & Specifications"]
         DomainEvents["Eventos de Domínio (@TransactionalEventListener)"]
     end
 
-    subgraph Adaptadores_Secundarios["Camada de Integrações (ACL)"]
-        ACLService["Anti-Corruption Layer (ex: ManagerService)"]
-        FeignClients["Clientes Feign (ex: ManagerClient)"]
+    subgraph IntegrationsLayer["Camada de Integrações (com.buddy.api.integrations)"]
+        ACL["ManagerService (ACL)"]
+        Feign["ManagerClient (OpenFeign)"]
     end
 
-    subgraph Infraestrutura_Commons["Camada Commons & Suporte"]
-        SecurityConfig["Spring Security (JWT, Cookies, CORS)"]
-        RateLimiting["Bucket4j + Redis AOP"]
-        Resilience["Resilience4j (@Retry, Fallback)"]
-        CacheManager["Redis Cache (Jackson Type-Safety)"]
+    subgraph CommonsLayer["Camada Commons (com.buddy.api.commons)"]
+        Security["Spring Security (JWT, CORS, Cookies)"]
+        RateLimit["Bucket4j + Redis AOP"]
+        Cache["RedisCacheManager (Jackson Type-Safety)"]
     end
 
-    Controllers -->|Valida DTO| WebMappers
-    Controllers -->|Invoca Porta| ServicePorts
-    ServicePorts -.->|Implementada por| DomainServices
-    DomainServices --> DomainRepositories
-    DomainServices --> DomainEntities
-    DomainServices --> DomainEvents
-    DomainServices -->|Comunicação Inter-Domínio| ServicePorts
-    DomainServices -->|Notificação Externa| ACLService
-    ACLService --> FeignClients
-
-    style Adaptadores_Primarios fill:#D6EAF8,stroke:#2980B9,stroke-width:2px
-    style Dominio_Nucleo fill:#F9E79F,stroke:#D4AC0D,stroke-width:2px
-    style Adaptadores_Secundarios fill:#D5F5E3,stroke:#27AE60,stroke-width:2px
-    style Infraestrutura_Commons fill:#EAECEE,stroke:#7F8C8D,stroke-width:2px
+    Controllers -->|Valida e mapeia| Mappers
+    Controllers -->|Chama contrato| ServiceInterfaces
+    ServiceInterfaces -.->|Implementado por| ServiceImplementations
+    ServiceImplementations --> JPARepositories
+    ServiceImplementations --> JPAEntities
+    ServiceImplementations --> DomainEvents
+    ServiceImplementations -->|Consulta outro contexto| ServiceInterfaces
+    ServiceImplementations -->|Notificação externa| ACL
+    ACL --> Feign
 ```
 
----
+## Decisões Técnicas de Implementação
 
-## 📂 Organização de Pacotes em `src/main/java/com/buddy/api/`
-
-- `web/`: Controladores organizados por contexto (`accounts`, `authentication`, `pets/v2`, `profiles`, `shelters`, `terms`).
-- `domains/`: Contextos de negócio (`account`, `address`, `adoption`, `audit`, `image`, `pet`, `profile`, `shelter`, `terms`).
-- `integrations/`: Adaptadores externos e clientes Feign.
-- `commons/`: Configurações de segurança, cache, filtros e utilitários globais.
+- **Eliminação de HATEOAS:** O uso de `PagedModel` e `_links` foi removido. Todas as listagens utilizam o record imutável `PageResponse<T>`, contendo array de dados, número da página, total de elementos e flags booleanas (`first`, `last`). Isso reduz o tamanho do payload e simplifica a desserialização pelos clientes HTTP.
+- **Injeção Obrigatória por Construtor:** Field Injection (`@Autowired` direto no atributo) é proibido em todo o projeto. Todas as dependências utilizam campos `final` com `@RequiredArgsConstructor` do Lombok.
+- **Convenção de Variáveis:** Toda variável local declarada com inferência de tipo deve utilizar `final var`.
+- **Eliminação de Estruturas If/Else Aninhadas:** Fluxos condicionais são tratados com Guard Clauses, métodos de validação com retorno antecipado (`early return`) ou pipelines de `Optional`.

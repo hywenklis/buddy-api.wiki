@@ -1,18 +1,18 @@
-# 🔐 Endpoints — Autenticação
+# Endpoints de Autenticação
 
-Este documento detalha os endpoints responsáveis pelo gerenciamento de sessão, autenticação, rotação de tokens JWT e logout na **Buddy API**.
+Gerenciamento de login, renovação de tokens e encerramento de sessão na Buddy API.
 
 ---
 
-## 1. `POST /v1/auth/login` — Autenticação de Usuário
+## 1. Login de Usuário
+`POST /v1/auth/login`
 
-Autentica as credenciais de um usuário (`email` e `password`), gerando tokens JWT e configurando cookies de sessão seguros.
+Valida as credenciais (`email` e `password`), gera o par de tokens JWT e anexa os cookies de sessão com atributos de proteção.
 
-- **Módulo:** `authentication`
-- **Autenticação:** Pública (acesso anônimo)
-- **Rate Limit:** Sim (`@RateLimited(useIp = true)`) — 10 requisições / minuto por IP
+- **Autenticação:** Pública
+- **Rate Limit:** 10 requisições / minuto por IP (`@RateLimited(useIp = true)`)
 
-### Request Payload
+### Request
 ```json
 {
   "email": "user@example.com",
@@ -20,11 +20,7 @@ Autentica as credenciais de um usuário (`email` e `password`), gerando tokens J
 }
 ```
 
-### Validações de Entrada
-- `email`: Formato de e-mail válido, não nulo (`@NotBlank`, `@Email`).
-- `password`: Não nulo (`@NotBlank`).
-
-### Response — `200 OK`
+### Response (200 OK)
 ```json
 {
   "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
@@ -40,38 +36,38 @@ Autentica as credenciais de um usuário (`email` e `password`), gerando tokens J
 }
 ```
 
-### Cabeçalhos de Resposta (Set-Cookie)
+### Headers Retornados
 ```http
 Set-Cookie: access_token=eyJ...; Path=/; Max-Age=900; HttpOnly; Secure; SameSite=Lax
 Set-Cookie: refresh_token=eyJ...; Path=/; Max-Age=604800; HttpOnly; Secure; SameSite=Lax
 ```
 
-### Erros Mapeados
-| Status HTTP | Código | Descrição |
+### Tabela de Erros
+| Status | Código | Causa |
 |---|---|---|
-| `400 Bad Request` | `VALIDATION_ERROR` | Payload com e-mail ou senha ausentes/inválidos. |
-| `401 Unauthorized` | `INVALID_CREDENTIALS` | E-mail inexistente ou senha incorreta. |
-| `403 Forbidden` | `ACCOUNT_BLOCKED` | Conta bloqueada administrativamente. |
-| `429 Too Many Requests` | `RATE_LIMIT_EXCEEDED` | Limite de tentativas de login por IP excedido. |
+| `400 Bad Request` | `VALIDATION_ERROR` | E-mail ou senha ausentes/inválidos no payload. |
+| `401 Unauthorized` | `INVALID_CREDENTIALS` | Credenciais não conferem com nenhuma conta ativa. |
+| `403 Forbidden` | `ACCOUNT_BLOCKED` | Conta suspensa por motivos de moderação/segurança. |
+| `429 Too Many Requests` | `RATE_LIMIT_EXCEEDED` | Limite de tentativas por IP atingido. |
 
 ---
 
-## 2. `POST /v1/auth/refresh` — Renovação de Tokens
+## 2. Renovação de Token
+`POST /v1/auth/refresh`
 
-Renova o Access Token expirado a partir de um Refresh Token válido recebido via cookie ou corpo da requisição.
+Emite um novo Access Token sem exigir digitação de senha, validando a assinatura e o tempo de vida do Refresh Token.
 
-- **Módulo:** `authentication`
-- **Autenticação:** Pública (exige Refresh Token válido)
-- **Rate Limit:** Sim (`@RateLimited(useIp = true)`)
+- **Autenticação:** Pública (exige Refresh Token válido via cookie ou body)
+- **Rate Limit:** `@RateLimited(useIp = true)`
 
-### Request Payload (Opcional se enviado via Cookie)
+### Request (Opcional se enviado via Cookie)
 ```json
 {
   "refreshToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
 }
 ```
 
-### Response — `200 OK`
+### Response (200 OK)
 ```json
 {
   "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
@@ -79,28 +75,22 @@ Renova o Access Token expirado a partir de um Refresh Token válido recebido via
 }
 ```
 
-### Erros Mapeados
-| Status HTTP | Código | Descrição |
-|---|---|---|
-| `401 Unauthorized` | `INVALID_REFRESH_TOKEN` | Refresh Token inválido, expirado ou revogado. |
-| `429 Too Many Requests` | `RATE_LIMIT_EXCEEDED` | Excesso de requisições de renovação. |
-
 ---
 
-## 3. `POST /v1/auth/logout` — Encerramento de Sessão
+## 3. Logout
+`POST /v1/auth/logout`
 
-Invalida a sessão ativa, adicionando o Access Token atual à lista de revogação no Redis e expirando os cookies no cliente.
+Registra o token JWT atual na lista de revogação do Redis (com expiração programada para o tempo restante do token) e instrui o cliente a descartar os cookies de sessão.
 
-- **Módulo:** `authentication`
-- **Autenticação:** Requerida (qualquer usuário autenticado)
+- **Autenticação:** Requerida (qualquer usuário com token válido)
 
 ### Request
 Sem payload no body. O token é extraído do cookie `access_token` ou do cabeçalho `Authorization: Bearer <token>`.
 
-### Response — `204 No Content`
-Sem corpo de resposta.
+### Response (204 No Content)
+Sem corpo de retorno.
 
-### Cabeçalhos de Resposta (Limpeza de Cookies)
+### Headers Retornados
 ```http
 Set-Cookie: access_token=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax
 Set-Cookie: refresh_token=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax

@@ -1,12 +1,12 @@
-# ⚡ Arquitetura de Cache, Serialização e Resiliência
+# Cache, Serialização e Resiliência
 
-A infraestrutura de cache e resiliência da **Buddy API** combina o **Redis 7** (via Lettuce), segurança polimórfica com **Jackson**, controle de taxa com **Bucket4j**, tolerância a falhas com **Resilience4j** e eventos de consistência transacional pós-commit.
+O Buddy API utiliza o Redis 7 como camada de cache de leitura, armazenamento temporário de tokens efêmeros e lista de revogação de sessões. A configuração foi projetada para prevenir falhas de desserialização polimórfica, eliminar contenção de threads e manter consistência com o banco PostgreSQL.
 
----
+## 1. Segurança de Desserialização no Jackson
 
-## 🔒 1. Segurança Jackson contra Desserialização Polimórfica
+Serializadores genéricos de Redis com polimorfismo irrestrito abrem espaço para execução remota de código (RCE) caso dados arbitrários sejam injetados no cache.
 
-Para impedir vulnerabilidades de execução arbitrária de código (RCE), o `RedisCacheManager` utiliza um `ObjectMapper` restrito via `BasicPolymorphicTypeValidator` com Allowlist explícita de pacotes:
+Na classe `CacheConfig` (`com.buddy.api.commons.configurations.cache`), o `RedisCacheManager` utiliza um `ObjectMapper` configurado com `BasicPolymorphicTypeValidator` restrito:
 
 ```java
 BasicPolymorphicTypeValidator ptv = BasicPolymorphicTypeValidator.builder()
@@ -23,27 +23,55 @@ objectMapper.activateDefaultTyping(ptv,
     JsonTypeInfo.As.PROPERTY);
 ```
 
-### Serialização de Records
-Java Records cacheados (como `TermsVersionDto`) utilizam `@JsonTypeInfo(use = JsonTypeInfo.Id.CLASS, property = "@class")` para preservar seu tipo original e evitar conversão indevida para `LinkedHashMap`.
+### Serialização de Records no Java
+No modo `NON_FINAL`, o Jackson omite a propriedade `@class` em classes declaradas como `final`. Como Records no Java são final por definição, a recuperação de um record sem anotação explícita retorna um `LinkedHashMap`, disparando `ClassCastException`.
 
----
+Para os records cacheados (como `TermsVersionDto`), a anotação `@JsonTypeInfo` é declarada explicitamente no record:
 
-## ⏱️ 2. Rate Limiting Distribuído (Bucket4j)
+```java
+@Builder
+@JsonTypeInfo(use = JsonTypeInfo.Id.CLASS, property = "@class")
+public record TermsVersionDto(
+    UUID termsVersionId,
+    String versionTag,
+    String content,
+    boolean isActive,
+    LocalDate publicationDate
+) implements Serializable { }
+```
 
-- **Algoritmo:** Token Bucket atômico executado via scripts Lua no Redis.
-- **Capacidade Padrão:** 10 fichas com reposição contínua.
-- **Anotação `@RateLimited`:** Intercepta controladores via AOP, resolvendo a chave pelo IP remoto ou expressão SpEL sobre o e-mail.
+## 2. Encerramento Gracioso do Lettuce (Shutdown)
 
----
+O driver Lettuce gerencia pools de threads do Netty para executar I/O assíncrono. Sem o descarte explícito no shutdown do Spring, essas threads podem vazar durante o encerramento do processo:
 
-## 🔄 3. Sincronização Transacional Pós-Commit (`AFTER_COMMIT`)
+```java
+@Bean(destroyMethod = "shutdown")
+public RedisClient bucket4jRedisClient() {
+    return RedisClient.create(RedisURI.create(redisHost, redisPort));
+}
+```
 
-Para evitar inconsistências de Dual-Write entre o banco relacional (PostgreSQL) e o Redis:
-- Métodos de redefinição de senha e alteração autenticada realizam alterações no banco e publicam eventos de domínio (`PasswordResetEvent`, `PasswordChangedEvent`).
-- O listener consome os eventos na fase `TransactionPhase.AFTER_COMMIT`, garantindo que a revogação no Redis só aconteça após o commit no banco.
+O atributo `destroyMethod = "shutdown"` instrui o Spring Framework a fechar as conexões ativas primeiro e, em seguida, destruir as thread pools do Netty.
 
----
+## 3. Consistência Dual-Write via Eventos Pós-Commit
 
-## 🛡️ 4. Resiliência com Resilience4j no TokenBlocklistService
+Quando um fluxo precisa atualizar o banco de dados relacional e revogar tokens no Redis (por exemplo, na redefinição de senha ou troca autenticada), disparar a chamada do Redis no meio da transação do banco causa inconsistência: se o PostgreSQL fizer rollback após o Redis ser alterado, o estado fica dessincronizado.
 
-O `TokenBlocklistService` conta com política de `@Retry(name = "tokenBlocklist")` com **Backoff Exponencial** (3 tentativas com multiplicador 2x) e métodos de fallback estruturados para absorver picos de latência ou desconexões transitórias do cluster Redis sem quebrar a requisição do usuário.
+A solução adotada utiliza o `ApplicationEventPublisher` e `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)`:
+
+1. O serviço de domínio (`ResetPasswordServiceImpl`) persiste a alteração no PostgreSQL dentro da transação e publica o evento `PasswordResetEvent`.
+2. O listener só executa após o commit ser confirmado no banco:
+
+```java
+@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+public void handlePasswordReset(PasswordResetEvent event) {
+    tokenBlocklistService.revokeAllUserTokens(event.getEmail());
+}
+```
+
+## 4. Resiliência com Resilience4j no TokenBlocklistService
+
+Operações de rede contra o Redis podem sofrer com timeouts momentâneos. O `TokenBlocklistService` é protegido com a anotação `@Retry(name = "tokenBlocklist")`:
+
+- Executa até 3 tentativas com backoff exponencial (500ms inicial, multiplicador 2x).
+- Caso o Redis permaneça indisponível após todas as tentativas, o método de fallback registra log de erro estruturado sem interromper a execução do fluxo principal da aplicação.

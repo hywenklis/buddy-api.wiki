@@ -1,18 +1,16 @@
-# 🗄️ Schemas — Contas, Perfis e Endereços
+# Schemas — Contas e Perfis
 
-Este documento descreve o modelo relacional de autenticação, contas, múltiplos perfis e endereços no **PostgreSQL 15** da **Buddy API**.
+Estrutura das tabelas de autenticação, contas, perfis e auditoria no PostgreSQL 15 do Buddy API.
 
----
-
-## 🗺️ Diagrama ER — Contas e Perfis
+## Diagrama Entidade-Relacionamento
 
 ```mermaid
 erDiagram
     account {
         UUID account_id PK
-        varchar email UK "E-mail de autenticação"
+        varchar email UK "E-mail único de login"
         varchar password "Hash BCrypt"
-        boolean is_verified "E-mail verificado (SCOPE_VERIFIED)"
+        boolean is_verified "Ativação de conta"
         timestamp creation_date
         timestamp updated_date
     }
@@ -21,8 +19,8 @@ erDiagram
         UUID profile_id PK
         UUID account_id FK
         varchar name "Nome de exibição"
-        varchar profile_type "USER | SHELTER | ADMIN"
-        boolean is_deleted "Soft delete"
+        varchar profile_type "USER, SHELTER ou ADMIN"
+        boolean is_deleted "Exclusão lógica"
         timestamp creation_date
         timestamp updated_date
     }
@@ -33,29 +31,27 @@ erDiagram
         varchar street "Logradouro"
         varchar number "Número"
         varchar city "Cidade"
-        varchar state "Estado (UF)"
+        varchar state "Estado"
         varchar zip_code "CEP"
-        decimal latitude "Latitude"
-        decimal longitude "Longitude"
+        decimal latitude "Coordenada"
+        decimal longitude "Coordenada"
     }
 
     security_audit_event {
         UUID audit_id PK
         UUID account_id FK
-        varchar event_type "PASSWORD_CHANGED | ACCOUNT_BLOCKED"
+        varchar event_type "PASSWORD_CHANGED, etc."
         varchar ip_address "IP de origem"
         timestamp creation_date
     }
 
-    account ||--o{ profile : "possui 1..N"
-    account ||--o{ security_audit_event : "gera"
-    profile ||--o{ address : "possui 0..N"
+    account ||--o{ profile : "1 conta possui 1..N perfis"
+    account ||--o{ security_audit_event : "registra auditoria"
+    profile ||--o{ address : "possui endereço"
 ```
 
----
+## Regras de Integridade do Modelo
 
-## 🧩 Regras de Negócio do Modelo Multi-Perfil
-
-1. **Agregado Raiz `account`:** Mantém as credenciais de segurança e o status global de verificação (`is_verified`).
-2. **Cardinalidade 1:N com `profile`:** Uma única conta autenticada pode possuir múltiplos perfis associados (ex.: um usuário pode ser adotante `USER` e guardião de abrigo `SHELTER`).
-3. **Resolução Automática:** As operações de domínio utilizam o método canônico `FindProfile.findActiveShelterProfileByAccountId` para desambiguar e carregar o perfil de abrigo ativo nas rotas de criação de animais.
+1. **Separação entre Credencial e Papel:** A tabela `account` gerencia exclusivamente dados de acesso (e-mail, senha e confirmação). Os papéis de atuação no sistema residem na tabela `profile`.
+2. **Cardinalidade 1:N:** Uma conta pode ter um perfil de adotante (`USER`) e um perfil de abrigo (`SHELTER`) cadastrados.
+3. **Auditoria de Segurança:** A tabela `security_audit_event` armazena eventos críticos (como troca de senha), registrando o IP de origem e o timestamp da operação.

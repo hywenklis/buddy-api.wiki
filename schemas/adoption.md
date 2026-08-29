@@ -1,10 +1,8 @@
-# 🗄️ Schemas — Processo de Adoção e Acompanhamento
+# Schemas — Adoção e Pós-Adoção
 
-Este documento descreve as tabelas e entidades responsáveis pelo ciclo completo de solicitação de adoção, questionários, histórico de status e relatórios pós-adoção.
+Estrutura de dados para o ciclo de pedidos de adoção, questionários de perfil, histórico de alterações de status e relatórios de adaptação.
 
----
-
-## 🗺️ Diagrama ER — Adoção V2
+## Diagrama Entidade-Relacionamento
 
 ```mermaid
 erDiagram
@@ -21,14 +19,14 @@ erDiagram
     adoption_questionnaire {
         UUID adoption_questionnaire_id PK
         boolean has_other_pets "Outros animais?"
-        varchar residence_type "HOUSE | APARTMENT"
-        varchar motivation "Motivação"
+        varchar residence_type "HOUSE ou APARTMENT"
+        varchar motivation "Motivo da adoção"
     }
 
     adoption_status_history {
         UUID status_id PK
         UUID adoption_request_v2_id FK
-        UUID profile_id FK "Autor da mudança"
+        UUID profile_id FK "Quem alterou"
         varchar adoption_status "CHECK constraint"
         text comments
         timestamp creation_date
@@ -38,19 +36,17 @@ erDiagram
         UUID follow_up_id PK
         UUID adoption_request_v2_id FK
         UUID profile_id FK "Avaliador"
-        varchar adaptation_status "IN_PROGRESS | ADAPTED | STRUGGLING | RETURNED"
+        varchar adaptation_status "CHECK constraint"
         text report
         timestamp creation_date
     }
 
     adoption_request_v2 ||--|| adoption_questionnaire : "possui"
-    adoption_request_v2 ||--o{ adoption_status_history : "possui histórico"
-    adoption_request_v2 ||--o{ adoption_post_follow_up : "possui relatórios"
+    adoption_request_v2 ||--o{ adoption_status_history : "tem histórico"
+    adoption_request_v2 ||--o{ adoption_post_follow_up : "tem relatórios"
 ```
 
----
+## CHECK Constraints no PostgreSQL
 
-## 🧩 CHECK Constraints e Enums
-
-1. **`AdaptationStatusEnum`:** Padronizado com 4 estados (`IN_PROGRESS`, `ADAPTED`, `STRUGGLING`, `RETURNED`) com validação no PostgreSQL via migration `V20260827_2`.
-2. **`adoption_status_history`:** Campo `adoption_status` padronizado via migration `V20260827_3`.
+- **`adoption_post_follow_up.adaptation_status`:** Validado via migration `V20260827_2` para aceitar exclusivamente os valores: `IN_PROGRESS`, `ADAPTED`, `STRUGGLING`, `RETURNED`.
+- **`adoption_status_history.adoption_status`:** Campo padronizado via migration `V20260827_3`.

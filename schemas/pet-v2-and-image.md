@@ -1,10 +1,8 @@
-# 🗄️ Schemas — Pets V2 e Galeria de Imagens
+# Schemas — Pets V2 e Imagens
 
-Este documento detalha a estrutura de dados de animais do modelo V2 (`pet_v2`) e o repositório de imagens polimórfico (`image`).
+Mapeamento relacional de animais (`pet_v2`) e do repositório polimórfico de mídia (`image`).
 
----
-
-## 🗺️ Diagrama ER — Pets V2 e Imagens
+## Diagrama Entidade-Relacionamento
 
 ```mermaid
 erDiagram
@@ -18,12 +16,12 @@ erDiagram
         UUID pet_v2_id PK
         UUID profile_id FK "Guardião responsável"
         varchar name "Nome do animal"
-        varchar species "DOG | CAT"
-        varchar gender "MALE | FEMALE"
+        varchar species "DOG ou CAT"
+        varchar gender "MALE ou FEMALE"
         int approximate_age "Idade informada"
         date age_report_date "Data do informe"
-        decimal size "Porte (cm)"
-        decimal weight "Peso (kg)"
+        decimal size "Porte em cm"
+        decimal weight "Peso em kg"
         boolean neutered "Castrado?"
         boolean is_for_adoption "Disponível?"
         text description
@@ -33,27 +31,26 @@ erDiagram
 
     image {
         UUID image_id PK
-        UUID profile_id FK "Avatar (opcional XOR)"
-        UUID pet_v2_id FK "Foto do Pet (opcional XOR)"
+        UUID profile_id FK "Avatar (XOR)"
+        UUID pet_v2_id FK "Foto do Pet (XOR)"
         varchar file_path "URL do arquivo"
         int display_order "Ordem (0 = Capa)"
         boolean is_avatar
         timestamp creation_date
     }
 
-    profile ||--o{ pet_v2 : "é guardião de"
-    profile ||--o{ image : "possui avatar"
-    pet_v2 ||--o{ image : "possui fotos"
+    profile ||--o{ pet_v2 : "guarda"
+    profile ||--o{ image : "tem avatar"
+    pet_v2 ||--o{ image : "tem galeria"
 ```
 
----
+## Regras de Integridade e Constraints
 
-## 🧩 Regras de Integridade e Constraints
-
-### 1. Constraint XOR de Imagens
-A tabela `image` atua de forma polimórfica para avatares e fotos de pets:
-- A entidade JPA valida via anotações `@PrePersist` e `@PreUpdate` que exatamente um relacionamento (`profile` OU `petV2`) esteja preenchido, lançando `DomainException` caso ambos ou nenhum estejam definidos.
-- O campo `display_order` (`nullable = false`) estabelece a ordenação da galeria. A foto com `display_order = 0` é tratada automaticamente como a foto de capa (`coverImageUrl`).
+### 1. Validação XOR na Entidade Image
+A tabela `image` atende tanto perfis (avatares) quanto animais (fotos de galeria). Para evitar imagens órfãs ou associadas a dois pais ao mesmo tempo:
+- A entidade JPA valida via anotações `@PrePersist` e `@PreUpdate` que apenas um dos relacionamentos (`profile` ou `petV2`) esteja preenchido.
+- Se ambos ou nenhum forem fornecidos, o JPA aborta a persistência com `DomainException`.
+- A coluna `display_order` (não nula) define a posição na galeria. O registro com `display_order = 0` é tratado na camada web como a foto de capa (`coverImageUrl`).
 
 ### 2. Rastreabilidade Temporal de Idade
-O campo `age_report_date` registra a data exata em que o `approximate_age` foi cadastrado, permitindo o cálculo dinâmico da idade sem necessidade de rotinas batch de atualização diária.
+O atributo `age_report_date` armazena a data em que `approximate_age` foi informada. Isso permite que a aplicação calcule a idade do animal dinamicamente em runtime sem precisar rodar rotinas batch diárias no banco.

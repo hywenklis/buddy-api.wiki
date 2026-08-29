@@ -1,34 +1,33 @@
-# 🐾 Endpoints — Pets V2 (`/v2/pets`)
+# Endpoints de Pets V2 (`/v2/pets`)
 
-Este documento detalha o catálogo moderno de endpoints REST de Pets V2, incluindo contratos de paginação imutável `PageResponse<T>`, busca filtrada modular, galeria com foto de capa e proteção anti-IDOR.
+Catálogo REST de animais na Buddy API, estruturado com paginação imutável `PageResponse<T>`, busca filtrada modular via JPA Specifications, galeria de fotos ordenada e autorização anti-IDOR.
 
 ---
 
-## 1. `GET /v2/pets` — Listagem e Busca Filtrada
+## 1. Listagem Filtrada e Paginada
+`GET /v2/pets`
 
-Retorna uma listagem paginada de animais disponíveis com suporte a múltiplos filtros combinatórios e foto de capa (`coverImageUrl`).
+Retorna animais disponíveis para adoção de acordo com os critérios informados. A resposta resumida inclui automaticamente a foto de capa (`coverImageUrl`) baseada em `display_order = 0`.
 
-- **Módulo:** `pet`
-- **Autenticação:** Pública (acesso anônimo permitido)
-- **Rate Limit:** Não
+- **Autenticação:** Pública
 
 ### Parâmetros de Query
 | Parâmetro | Tipo | Padrão | Descrição |
 |---|---|---|---|
-| `page` | `int` | `0` | Índice da página (0-indexed). |
+| `page` | `int` | `0` | Índice da página (inicia em 0). |
 | `size` | `int` | `10` | Quantidade de itens por página. |
-| `sort` | `string` | `createdDate,desc` | Ordenação (ex: `name,asc`). |
+| `sort` | `string` | `createdDate,desc` | Campo e direção de ordenação. |
 | `species` | `string` | — | `DOG` ou `CAT`. |
 | `gender` | `string` | — | `MALE` ou `FEMALE`. |
 | `name` | `string` | — | Busca parcial por nome (normalizada). |
-| `neutered` | `boolean` | — | Filtro por castração. |
+| `neutered` | `boolean` | — | Filtro por animais castrados. |
 | `isForAdoption` | `boolean` | `true` | Disponibilidade para adoção. |
-| `minSize` / `maxSize` | `decimal` | — | Faixa de porte em cm (`@PositiveOrZero`). |
-| `minWeight` / `maxWeight` | `decimal` | — | Faixa de peso em kg (`@PositiveOrZero`). |
-| `minAge` / `maxAge` | `int` | — | Faixa de idade (`@Min(0)`). |
-| `guardianProfileId` | `UUID` | — | Identificador do guardião/abrigo. |
+| `minSize` / `maxSize` | `decimal` | — | Intervalo de porte em cm (`min <= max`). |
+| `minWeight` / `maxWeight` | `decimal` | — | Intervalo de peso em kg (`min <= max`). |
+| `minAge` / `maxAge` | `int` | — | Intervalo de idade (`min <= max`). |
+| `guardianProfileId` | `UUID` | — | Filtrar por abrigo ou guardião específico. |
 
-### Response — `200 OK`
+### Response (200 OK)
 ```json
 {
   "content": [
@@ -61,15 +60,15 @@ Retorna uma listagem paginada de animais disponíveis com suporte a múltiplos f
 
 ---
 
-## 2. `GET /v2/pets/{id}` — Detalhes Completos do Pet
+## 2. Detalhes do Pet
+`GET /v2/pets/{id}`
 
-Retorna o perfil completo do animal acompanhado de sua galeria completa de imagens ordenadas pelo campo `display_order`.
+Retorna todas as informações do animal e sua galeria completa de fotos ordenada por `display_order`.
 
-- **Módulo:** `pet`
 - **Autenticação:** Pública
 - **Path Variable:** `id` (UUID)
 
-### Response — `200 OK`
+### Response (200 OK)
 ```json
 {
   "petV2Id": "a1b2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d",
@@ -106,15 +105,15 @@ Retorna o perfil completo do animal acompanhado de sua galeria completa de image
 
 ---
 
-## 3. `POST /v2/pets` — Cadastro de Novo Animal
+## 3. Cadastro de Pet
+`POST /v2/pets`
 
-Registra um novo pet. O `guardianProfileId` é resolvido automaticamente a partir do token JWT autenticado.
+Cadastra um novo animal. O guardião é resolvido automaticamente a partir da conta autenticada (`FindProfile.findActiveShelterProfileByAccountId`), sem necessidade de enviar IDs no body.
 
-- **Módulo:** `pet`
 - **Autenticação:** Requerida (`ROLE_SHELTER` + `SCOPE_VERIFIED`)
-- **Rate Limit:** Sim (`@RateLimited(useIp = true)`)
+- **Rate Limit:** `@RateLimited(useIp = true)`
 
-### Request Payload
+### Request
 ```json
 {
   "name": "Luna",
@@ -129,7 +128,7 @@ Registra um novo pet. O `guardianProfileId` é resolvido automaticamente a parti
 }
 ```
 
-### Response — `201 Created`
+### Response (201 Created)
 ```json
 {
   "petV2Id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
@@ -152,14 +151,14 @@ Registra um novo pet. O `guardianProfileId` é resolvido automaticamente a parti
 
 ---
 
-## 4. `PUT /v2/pets/{id}` — Atualização com Proteção IDOR
+## 4. Atualização de Dados (Proteção IDOR)
+`PUT /v2/pets/{id}`
 
-Atualiza os dados cadastrais de um animal existente. Valida posse legítima pelo guardião autenticado ou permissão administrativa (`ROLE_ADMIN`).
+Edita os dados cadastrais do animal. O serviço valida se o usuário autenticado é o guardião responsável pelo pet. Usuários com `ROLE_ADMIN` possuem autorização para editar sem ser o guardião.
 
-- **Módulo:** `pet`
-- **Autenticação:** Requerida (Guardião Dono ou `ROLE_ADMIN`)
+- **Autenticação:** Requerida (Guardião Responsável ou `ROLE_ADMIN`)
 
-### Request Payload
+### Request
 ```json
 {
   "name": "Luna",
@@ -174,18 +173,18 @@ Atualiza os dados cadastrais de um animal existente. Valida posse legítima pelo
 }
 ```
 
-### Response — `200 OK`
-Retorna o DTO completo do pet atualizado.
+### Response (200 OK)
+Retorna o DTO completo atualizado do pet.
 
 ---
 
-## ⚠️ Tabela de Erros da API Pets V2
+## Tabela de Erros da API V2
 
-| Status HTTP | Código de Domínio | Causa / Descrição |
+| Status | Código | Causa |
 |---|---|---|
-| `400 Bad Request` | `VALIDATION_ERROR` | Ranges numéricos inválidos (`minAge > maxAge`, peso negativo) ou campos obrigatórios nulos. |
-| `401 Unauthorized` | `UNAUTHORIZED` | Token JWT ausente ou expirado. |
-| `403 Forbidden` | `ACCESS_DENIED` | Usuário sem perfil de abrigo, e-mail não verificado ou tentativa de editar animal de outro guardião (IDOR). |
-| `404 Not Found` | `NOT_FOUND` | Pet não encontrado para o UUID informado. |
-| `422 Unprocessable Entity` | `ACTIVE_SHELTER_PROFILE_NOT_FOUND` | Conta autenticada não possui perfil de abrigo ativo no PostgreSQL. |
-| `429 Too Many Requests` | `RATE_LIMIT_EXCEEDED` | Limite de criação de pets excedido. |
+| `400 Bad Request` | `VALIDATION_ERROR` | Intervalos inválidos (`min > max`), números negativos ou campos nulos. |
+| `401 Unauthorized` | `UNAUTHORIZED` | Token JWT ausente, expirado ou inválido. |
+| `403 Forbidden` | `ACCESS_DENIED` | Usuário sem permissão ou tentativa de editar pet de outro abrigo (IDOR). |
+| `404 Not Found` | `NOT_FOUND` | Pet não encontrado para o UUID fornecido. |
+| `422 Unprocessable Entity` | `ACTIVE_SHELTER_PROFILE_NOT_FOUND` | A conta não possui perfil de abrigo ativo no PostgreSQL. |
+| `429 Too Many Requests` | `RATE_LIMIT_EXCEEDED` | Limite de requisições excedido. |

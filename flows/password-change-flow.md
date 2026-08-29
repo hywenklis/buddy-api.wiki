@@ -1,10 +1,8 @@
-# 🔄 Fluxo — Troca de Senha Autenticada
+# Fluxos de Troca de Senha Autenticada
 
-Este documento detalha o fluxo de alteração de senha autenticada com confirmação de senha anterior, auditoria e revogação global de tokens no Redis.
+Alteração de senha para usuários conectados, com validação de senha antiga, registro de auditoria e revogação de tokens no Redis.
 
----
-
-## 🗺️ Diagrama de Sequência — Alteração e Auditoria
+## Diagrama de Sequência
 
 ```mermaid
 sequenceDiagram
@@ -19,25 +17,25 @@ sequenceDiagram
     participant TEL as TransactionalEventListener (AFTER_COMMIT)
     participant TBS as TokenBlocklistService
 
-    C->>AC: PATCH /v1/accounts/password { currentPassword, newPassword }
+    C->>AC: PATCH /v1/accounts/password (senhaAtual, novaSenha)
     AC->>CPS: changePassword(userEmail, request)
     CPS->>FA: findByEmail(userEmail)
     FA-->>CPS: AccountEntity
     
-    CPS->>CPS: Valida currentPassword com PasswordEncoder
-    alt Senha Atual Incorreta
-        CPS-->>AC: InvalidCurrentPasswordException (HTTP 400)
+    CPS->>CPS: Valida senhaAtual contra hash BCrypt
+    alt Senha Incorreta
+        CPS-->>AC: InvalidCurrentPasswordException (400 Bad Request)
         AC-->>C: 400 Bad Request
     else Senha Correta
-        CPS->>UA: updatePassword(account, newEncodedPassword)
-        UA-->>CPS: Atualizado no PostgreSQL
+        CPS->>UA: updatePassword(account, novaSenhaCodificada)
+        UA-->>CPS: Salvo no PostgreSQL
         
-        CPS->>SAR: save(SecurityAuditEvent(PASSWORD_CHANGED, accountId))
+        CPS->>SAR: Registra SecurityAuditEvent (PASSWORD_CHANGED)
         CPS->>EP: publishEvent(PasswordChangedEvent(userEmail))
         CPS-->>AC: void
         AC-->>C: 204 No Content
 
-        Note over TEL, TBS: Disparo Pós-Commit no PostgreSQL
+        Note over TEL, TBS: Invalida sessões ativas após o COMMIT
         EP->>TEL: handlePasswordChanged(event)
         TEL->>TBS: revokeAllUserTokens(userEmail)
     end

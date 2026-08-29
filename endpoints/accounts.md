@@ -1,18 +1,17 @@
-# 👤 Endpoints — Contas (`/v1/accounts`)
+# Endpoints de Contas (`/v1/accounts`)
 
-Este documento detalha os endpoints responsáveis pelo cadastro de contas, ciclo de vida de senhas e verificação de e-mail na **Buddy API**.
+Operações de cadastro de usuários, gestão de credenciais e verificação de e-mail na Buddy API.
 
 ---
 
-## 1. `POST /v1/accounts` — Cadastro de Nova Conta
+## 1. Cadastro de Conta
+`POST /v1/accounts`
 
-Registra uma nova conta no sistema vinculada à aceitação dos Termos de Uso vigentes.
+Cria uma nova conta no banco de dados vinculada à versão ativa dos Termos de Uso. A conta é criada com `is_verified = false`.
 
-- **Módulo:** `account`
 - **Autenticação:** Pública
-- **Rate Limit:** Não
 
-### Request Payload
+### Request
 ```json
 {
   "email": "user@example.com",
@@ -21,12 +20,12 @@ Registra uma nova conta no sistema vinculada à aceitação dos Termos de Uso vi
 }
 ```
 
-### Validações de Entrada
-- `email`: Formato de e-mail RFC 5322 válido (`@NotBlank`, `@Email`).
-- `password`: Mínimo de 8 caracteres, maiúscula, minúscula, número e caractere especial (`PasswordPolicy.STRONG_PASSWORD_REGEX`).
-- `termsVersionId`: UUID válido de uma versão ativa de Termos de Uso.
+### Regras de Validação
+- `email`: Formato de e-mail válido (`@NotBlank`, `@Email`).
+- `password`: Mínimo 8 caracteres contendo ao menos uma letra maiúscula, uma minúscula, um número e um caractere especial (`PasswordPolicy.STRONG_PASSWORD_REGEX`).
+- `termsVersionId`: UUID de uma versão de Termos de Uso com `isActive = true`.
 
-### Response — `201 Created`
+### Response (201 Created)
 ```json
 {
   "accountId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
@@ -37,22 +36,22 @@ Registra uma nova conta no sistema vinculada à aceitação dos Termos de Uso vi
 ```
 
 ### Erros Mapeados
-| Status HTTP | Código | Descrição |
+| Status | Código | Causa |
 |---|---|---|
 | `400 Bad Request` | `VALIDATION_ERROR` | Senha fraca ou campos obrigatórios ausentes. |
-| `409 Conflict` | `EMAIL_ALREADY_REGISTERED` | O e-mail informado já pertence a outra conta. |
-| `422 Unprocessable Entity` | `TERMS_VERSION_NOT_ACTIVE` | O `termsVersionId` não corresponde a uma versão ativa. |
+| `409 Conflict` | `EMAIL_ALREADY_REGISTERED` | O e-mail informado já está em uso. |
+| `422 Unprocessable Entity` | `TERMS_VERSION_NOT_ACTIVE` | O `termsVersionId` informado não está ativo. |
 
 ---
 
-## 2. `PATCH /v1/accounts/password` — Troca de Senha Autenticada
+## 2. Troca de Senha Autenticada
+`PATCH /v1/accounts/password`
 
-Altera a senha de uma conta ativa, exigindo a confirmação da senha anterior e invalidando todas as sessões ativas no Redis via evento pós-commit.
+Permite ao usuário autenticado trocar sua senha. Exige o envio da senha atual para validação com o hash BCrypt salvo no banco. Após a troca, invalida todas as sessões ativas do usuário no Redis via evento pós-commit.
 
-- **Módulo:** `account`
-- **Autenticação:** Requerida (usuário logado)
+- **Autenticação:** Requerida (usuário autenticado via JWT)
 
-### Request Payload
+### Request
 ```json
 {
   "currentPassword": "OldPassword123!",
@@ -60,52 +59,51 @@ Altera a senha de uma conta ativa, exigindo a confirmação da senha anterior e 
 }
 ```
 
-### Response — `204 No Content`
-Sem corpo de resposta.
+### Response (204 No Content)
+Sem corpo de retorno.
 
 ### Erros Mapeados
-| Status HTTP | Código | Descrição |
+| Status | Código | Causa |
 |---|---|---|
-| `400 Bad Request` | `INVALID_CURRENT_PASSWORD` | A senha atual informada não confere com o hash salvo. |
-| `400 Bad Request` | `PASSWORD_POLICY_VIOLATION` | A nova senha não atende aos requisitos de complexidade. |
-| `401 Unauthorized` | `UNAUTHORIZED` | Token JWT inválido ou ausente. |
+| `400 Bad Request` | `INVALID_CURRENT_PASSWORD` | A senha atual informada está incorreta. |
+| `400 Bad Request` | `PASSWORD_POLICY_VIOLATION` | A nova senha não cumpre a política de complexidade. |
 
 ---
 
-## 3. `POST /v1/accounts/password/forgot` — Solicitação de Recuperação de Senha
+## 3. Solicitação de Recuperação de Senha
+`POST /v1/accounts/password/forgot`
 
-Gera um token efêmero de uso único no Redis (TTL de 15 minutos) e envia e-mail assíncrono de recuperação.
+Gera um token UUID de uso único no Redis (TTL de 15 minutos) e envia o link de redefinição por e-mail de forma assíncrona.
 
-- **Módulo:** `account`
 - **Autenticação:** Pública
-- **Rate Limit:** Sim (`@RateLimited(useIp = true)`)
+- **Rate Limit:** `@RateLimited(useIp = true)`
 
-### Request Payload
+### Request
 ```json
 {
   "email": "user@example.com"
 }
 ```
 
-### Response — `202 Accepted`
+### Response (202 Accepted)
 ```json
 {
   "message": "If the email is registered, a password recovery link has been sent."
 }
 ```
-*Nota: Retorna `202 Accepted` de forma constante para evitar enumeração de usuários.*
+*A API retorna 202 Accepted de forma padronizada mesmo se o e-mail não existir na base, prevenindo varredura de usuários (anti-enumeration).*
 
 ---
 
-## 4. `POST /v1/accounts/password/reset` — Redefinição de Senha
+## 4. Redefinição de Senha
+`POST /v1/accounts/password/reset`
 
-Redefine a senha utilizando o token de recuperação recebido por e-mail. O token é imediatamente destruído após o consumo.
+Aplica a nova senha na conta associada ao token UUID. O token é apagado do Redis no mesmo instante para impedir reutilização (replay attacks).
 
-- **Módulo:** `account`
 - **Autenticação:** Pública
-- **Rate Limit:** Sim (`@RateLimited(useIp = true)`)
+- **Rate Limit:** `@RateLimited(useIp = true)`
 
-### Request Payload
+### Request
 ```json
 {
   "token": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
@@ -113,48 +111,42 @@ Redefine a senha utilizando o token de recuperação recebido por e-mail. O toke
 }
 ```
 
-### Response — `200 OK`
+### Response (200 OK)
 ```json
 {
   "message": "Password updated successfully."
 }
 ```
 
-### Erros Mapeados
-| Status HTTP | Código | Descrição |
-|---|---|---|
-| `400 Bad Request` | `PASSWORD_POLICY_VIOLATION` | Nova senha não atende aos critérios de segurança. |
-| `404 Not Found` | `TOKEN_NOT_FOUND` | Token inexistente, expirado ou já utilizado. |
-
 ---
 
-## 5. `POST /v1/accounts/verifications/request` — Solicitação de Verificação de E-mail
+## 5. Solicitação de Verificação de E-mail
+`POST /v1/accounts/verifications/request`
 
-Solicita o disparo do e-mail de verificação para a conta autenticada.
+Gera token no Redis e dispara e-mail com link de confirmação para a conta autenticada.
 
-- **Módulo:** `account`
 - **Autenticação:** Requerida (conta ativa)
 
-### Response — `202 Accepted`
-Sem corpo de resposta.
+### Response (202 Accepted)
+Sem corpo de retorno.
 
 ---
 
-## 6. `POST /v1/accounts/verifications/confirm` — Confirmação de E-mail
+## 6. Confirmação de E-mail
+`POST /v1/accounts/verifications/confirm`
 
-Valida o token de verificação, marca `is_verified = true` no banco e habilita a authority `SCOPE_VERIFIED` para os próximos tokens.
+Valida o token enviado no link de e-mail, atualiza `is_verified = true` no PostgreSQL e remove o token do Redis.
 
-- **Módulo:** `account`
 - **Autenticação:** Pública
 
-### Request Payload
+### Request
 ```json
 {
   "token": "8d0f7780-8536-41ef-a55c-f18fd2f01bf8"
 }
 ```
 
-### Response — `200 OK`
+### Response (200 OK)
 ```json
 {
   "message": "Account successfully verified."

@@ -1,18 +1,18 @@
-# 🏠 Endpoints — Abrigos (`/v1/shelters`)
+# Endpoints de Abrigos (`/v1/shelters`)
 
-Este documento detalha os endpoints responsáveis pelo registro e vinculação de abrigos de animais na **Buddy API**.
+Cadastro e vinculação de abrigos de animais na Buddy API.
 
 ---
 
-## 1. `POST /v1/shelters` — Cadastro de Abrigo
+## 1. Cadastro de Abrigo
+`POST /v1/shelters`
 
-Registra um novo abrigo associado à conta autenticada, criando os dados cadastrais, endereço e atribuindo `ROLE_SHELTER`.
+Registra uma entidade de abrigo para a conta autenticada, criando endereço, dados de contato e concedendo o perfil de abrigo.
 
-- **Módulo:** `shelter`
 - **Autenticação:** Requerida (`SCOPE_VERIFIED`)
-- **Rate Limit:** Sim (`@RateLimited(useIp = true)`)
+- **Rate Limit:** `@RateLimited(useIp = true)`
 
-### Request Payload
+### Request
 ```json
 {
   "nameShelter": "Abrigo Esperança Animal",
@@ -30,7 +30,7 @@ Registra um novo abrigo associado à conta autenticada, criando os dados cadastr
 }
 ```
 
-### Response — `201 Created`
+### Response (201 Created)
 ```json
 {
   "shelterId": "8f3b6c41-9a72-4c28-912a-8d1e2f3a4b5c",
@@ -41,10 +41,10 @@ Registra um novo abrigo associado à conta autenticada, criando os dados cadastr
 }
 ```
 
-### Erros Mapeados
-| Status HTTP | Código | Descrição |
+### Tabela de Erros
+| Status | Código | Causa |
 |---|---|---|
-| `400 Bad Request` | `VALIDATION_ERROR` | CPF inválido, campos de endereço ausentes ou formato incorreto. |
+| `400 Bad Request` | `VALIDATION_ERROR` | CPF inválido ou campos de endereço ausentes. |
 | `403 Forbidden` | `SCOPE_UNVERIFIED` | Exige e-mail confirmado (`SCOPE_VERIFIED`). |
-| `409 Conflict` | `SHELTER_ALREADY_EXISTS` | Conta já possui abrigo cadastrado. |
-| `429 Too Many Requests` | `RATE_LIMIT_EXCEEDED` | Limite de criação de abrigos por IP excedido. |
+| `409 Conflict` | `SHELTER_ALREADY_EXISTS` | A conta já possui abrigo registrado. |
+| `429 Too Many Requests` | `RATE_LIMIT_EXCEEDED` | Limite de criação por IP atingido. |

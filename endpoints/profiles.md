@@ -1,18 +1,17 @@
-# 👥 Endpoints — Perfis (`/v1/profiles`)
+# Endpoints de Perfis (`/v1/profiles`)
 
-Este documento descreve os endpoints responsáveis pela gestão de múltiplos perfis (`USER`, `SHELTER`, `ADMIN`) vinculados a uma mesma conta na **Buddy API**.
+Gerenciamento de múltiplos perfis (`USER`, `SHELTER`, `ADMIN`) associados a uma única conta no Buddy API.
 
 ---
 
-## 1. `POST /v1/profiles` — Criação de Perfil Multi-Perfil
+## 1. Criação de Perfil
+`POST /v1/profiles`
 
-Cria um novo perfil associado à conta autenticada. Permite que uma conta de usuário (`USER`) crie também um perfil de abrigo (`SHELTER`) ou perfil de adotante.
+Cria um perfil para a conta autenticada. Uma conta com e-mail confirmado pode possuir múltiplos perfis ativos simultaneamente.
 
-- **Módulo:** `profile`
 - **Autenticação:** Requerida (`SCOPE_VERIFIED`)
-- **Rate Limit:** Não
 
-### Request Payload
+### Request
 ```json
 {
   "name": "João da Silva",
@@ -20,11 +19,11 @@ Cria um novo perfil associado à conta autenticada. Permite que uma conta de usu
 }
 ```
 
-### Validações de Entrada
-- `name`: Não nulo, entre 2 e 100 caracteres (`@NotBlank`, `@Size`).
+### Regras de Validação
+- `name`: String de 2 a 100 caracteres (`@NotBlank`, `@Size`).
 - `profileType`: Valor válido do enum `ProfileTypeEnum` (`USER`, `SHELTER`, `ADMIN`).
 
-### Response — `201 Created`
+### Response (201 Created)
 ```json
 {
   "profileId": "f9e8d7c6-b5a4-3210-fedc-ba9876543210",
@@ -36,9 +35,9 @@ Cria um novo perfil associado à conta autenticada. Permite que uma conta de usu
 }
 ```
 
-### Erros Mapeados
-| Status HTTP | Código | Descrição |
+### Tabela de Erros
+| Status | Código | Causa |
 |---|---|---|
-| `400 Bad Request` | `VALIDATION_ERROR` | Nome inválido ou tipo de perfil desconhecido. |
-| `403 Forbidden` | `SCOPE_UNVERIFIED` | Conta com e-mail não verificado. |
-| `409 Conflict` | `PROFILE_ALREADY_EXISTS` | A conta já possui um perfil ativo com este tipo. |
+| `400 Bad Request` | `VALIDATION_ERROR` | Nome fora do limite de tamanho ou tipo de perfil inválido. |
+| `403 Forbidden` | `SCOPE_UNVERIFIED` | Tentativa de criar perfil com conta não confirmada. |
+| `409 Conflict` | `PROFILE_ALREADY_EXISTS` | A conta já possui um perfil ativo desse mesmo tipo. |

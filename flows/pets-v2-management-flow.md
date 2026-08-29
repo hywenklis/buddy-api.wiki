@@ -1,10 +1,8 @@
-# 🔄 Fluxo — Gestão de Pets V2
+# Fluxos de Gestão de Pets V2
 
-Este documento detalha o fluxo de busca com Specifications modulares, criação de pets com resolução de guardião a partir do token e validação anti-IDOR na edição.
+Sequência de busca paginada com Specifications modulares, cadastro com resolução de guardião via JWT e validação de posse contra IDOR.
 
----
-
-## 🗺️ Diagrama de Sequência — Busca Paginada (`GET /v2/pets`)
+## 1. Busca Paginada (`GET /v2/pets`)
 
 ```mermaid
 sequenceDiagram
@@ -21,16 +19,14 @@ sequenceDiagram
     Map-->>PC: PetV2SearchCriteriaDto
     PC->>FP: findByCriteria(criteriaDto, pageable)
     FP->>Specs: withCriteria(criteriaDto)
-    Specs-->>FP: Specification<PetV2Entity> (Composta)
+    Specs-->>FP: Specification combinada
     FP->>Repo: findAll(spec, pageable)
-    Repo-->>FP: Page<PetV2Entity>
-    FP-->>PC: PageResponse<PetV2Response>
-    PC-->>C: 200 OK (PageResponse imutável)
+    Repo-->>FP: Page de entidades
+    FP-->>PC: PageResponse imutável
+    PC-->>C: 200 OK
 ```
 
----
-
-## 🗺️ Diagrama de Sequência — Criação de Pet com Multi-Perfil (`POST /v2/pets`)
+## 2. Cadastro com Resolução de Guardião (`POST /v2/pets`)
 
 ```mermaid
 sequenceDiagram
@@ -42,11 +38,11 @@ sequenceDiagram
     participant FP as FindProfile (Domínio)
     participant Repo as PetV2Repository (JPA)
 
-    C->>PC: POST /v2/pets { name, species, gender, ... } (Token JWT)
+    C->>PC: POST /v2/pets (dados do animal + JWT)
     PC->>PC: Extrai accountId do SecurityContextHolder
     PC->>CP: create(dto, accountId)
     CP->>FA: findActiveById(accountId)
-    FA-->>CP: AccountEntity (válida e verificada)
+    FA-->>CP: Valida conta ativa e verificada
     CP->>FP: findActiveShelterProfileByAccountId(accountId)
     FP-->>CP: ProfileEntity (Perfil SHELTER ativo)
     CP->>Repo: save(petV2Entity)

@@ -1,37 +1,66 @@
-# 🛡️ Arquitetura de Autenticação e Segurança
+# Autenticação e Segurança
 
-A segurança da **Buddy API** é estruturada no **Spring Security 6+**, utilizando autenticação stateless baseada em **JWT (JSON Web Tokens)**, entrega de credenciais via **Cookies HttpOnly**, **CORS Nativo do Spring** e **Controle de Acesso Baseado em Papéis e Escopos (RBAC)**.
+O sistema de segurança do Buddy API roda sobre Spring Security 6 com autenticação stateless por JWT, suporte a cookies HttpOnly, rate limiting distribuído no Redis e controle de acesso baseado em papéis e escopos (RBAC).
 
----
+## Estratégia de Tokens e Cookies
 
-## 🔒 Princípios de Segurança
+A aplicação opera com dois tokens em cada autenticação:
 
-### 1. Dual Token com Cookies HttpOnly Universais
-- **Access Token:** JWT de 15 minutos com claims de identificação (`sub` = `accountId`), papéis (`roles` = `ROLE_USER`, `ROLE_SHELTER`, `ROLE_ADMIN`) e autoridades de escopo (`scopes` = `SCOPE_VERIFIED`).
-- **Refresh Token:** JWT de 7 dias assinado criptograficamente.
-- **Cookies Seguros:** O `CookieManager` entrega os tokens com flags `HttpOnly`, `Secure` e `SameSite=Lax`, blindando a aplicação contra ataques XSS.
-- **Clientes Não-Browser:** Clientes que não operam com cookies podem utilizar o token do corpo JSON via cabeçalho `Authorization: Bearer <token>`.
+1. **Access Token (15 minutos):** JWT de vida curta contendo subject (`accountId`), papéis (`roles`) e autoridades de escopo (`scopes`). Usado para autorizar requisições aos endpoints protegidos.
+2. **Refresh Token (7 dias):** JWT de vida longa utilizado para gerar novos pares de tokens sem exigir reautenticação manual por senha.
 
-### 2. CORS Nativo Type-Safe
-- As origens autorizadas são controladas nativamente pelo Spring via `@ConfigurationProperties(prefix = "buddy.security")` no record `BuddySecurityProperties`.
-- Eliminação definitiva de UUIDs de origem manuais (`auth.allowed-origins`, `ClientTypeDetector`).
+### Entrega de Tokens
+- **Cookies HttpOnly:** O componente `CookieManager` anexa os cookies `access_token` e `refresh_token` nas respostas de login e refresh com flags `HttpOnly`, `Secure` e `SameSite=Lax`. Isso impede que código JavaScript em navegadores leia os tokens.
+- **Header Authorization:** A resposta JSON também retorna os tokens no body (`accessToken`, `refreshToken`), permitindo que clientes não baseados em navegador enviem o token via cabeçalho `Authorization: Bearer <token>`.
+- O filtro `JwtAuthenticationFilter` lê primeiro o cookie `access_token`. Se não encontrar, busca o token no header `Authorization`.
 
-### 3. Rate Limiting Distribuído (Bucket4j + Redis)
-- Interceptação via AOP da anotação `@RateLimited(useIp = true)` em endpoints públicos e de mutação.
-- Bloqueia ataques de força bruta, DoS e tentativas de adivinhação de senhas com retorno `HTTP 429 Too Many Requests`.
+## CORS Nativo do Spring
 
-### 4. Matriz de Autorização RBAC & Escopos
+O controle de origens permitidas é configurado diretamente no Spring Security via properties tipadas:
 
-| Recurso / Rota | Método | Permissão Mínima Exigida |
-|---|---|---|
-| `/v1/auth/login`, `/v1/auth/refresh` | `POST` | Pública (Rate Limited por IP) |
-| `/v1/auth/logout` | `POST` | Autenticada (qualquer usuário) |
-| `/v1/accounts/verifications/request` | `POST` | Autenticada |
-| `/v1/accounts/password` | `PATCH` | Autenticada |
-| `/v1/profiles` | `POST` | `@PreAuthorize("hasAuthority('SCOPE_VERIFIED')")` |
-| `/v1/shelters` | `POST` | `@PreAuthorize("hasAuthority('SCOPE_VERIFIED')")` |
-| `/v2/pets` | `GET` | Pública |
-| `/v2/pets/{id}` | `GET` | Pública |
-| `/v2/pets` | `POST` | `@PreAuthorize("hasRole('SHELTER') and hasAuthority('SCOPE_VERIFIED')")` |
-| `/v2/pets/{id}` | `PUT` | Guardião Dono ou `@PreAuthorize("hasRole('ADMIN')")` |
-| `/v1/terms` | `POST`, `PATCH` | `@PreAuthorize("hasRole('ADMIN')")` |
+```yaml
+buddy:
+  security:
+    cors:
+      allowed-origins:
+        - "http://localhost:3000"
+        - "https://buddy.app"
+```
+
+A classe `BuddySecurityProperties` (record com `@ConfigurationProperties`) faz o bind dessas propriedades e alimenta o `CorsConfigurationSource`. O mecanismo anterior baseado em cabeçalhos manuais (`X-Origin-Code` ou `auth.allowed-origins`) foi totalmente eliminado.
+
+## Rate Limiting com Bucket4j e Redis
+
+Endpoints sensíveis (login, refresh, esqueci a senha, redefinição de senha e cadastro de entidades) utilizam a anotação `@RateLimited(useIp = true)`.
+
+- O interceptor AOP (`RateLimitAspect`) extrai o IP remoto do cliente através do `HttpRequestExtractor` (que trata headers `X-Forwarded-For` de proxies reversos).
+- O controle de fichas é executado de forma atômica no Redis pelo Bucket4j.
+- Se o número de requisições por minuto for ultrapassado, a requisição é rejeitada imediatamente com código `HTTP 429 Too Many Requests`.
+
+## Matriz de Papéis e Permissões
+
+A autorização nos controladores utiliza anotações `@PreAuthorize`:
+
+| Endpoint | Método | Requisito de Acesso | Justificativa |
+|---|---|---|---|
+| `/v1/auth/login` | `POST` | Público (Rate Limited) | Autenticação inicial. |
+| `/v1/auth/refresh` | `POST` | Público (Refresh Token) | Renovação de sessão. |
+| `/v1/auth/logout` | `POST` | Autenticado | Revogação de tokens no Redis e limpeza de cookies. |
+| `/v1/accounts` | `POST` | Público | Cadastro de novos usuários. |
+| `/v1/accounts/verifications/request` | `POST` | Autenticado | Solicitação de e-mail de ativação de conta. |
+| `/v1/accounts/verifications/confirm` | `POST` | Público | Ativação da conta via token UUID. |
+| `/v1/accounts/password` | `PATCH` | Autenticado | Troca de senha exigindo validação da senha atual. |
+| `/v1/profiles` | `POST` | `SCOPE_VERIFIED` | Criação de perfil exige e-mail confirmado. |
+| `/v1/shelters` | `POST` | `SCOPE_VERIFIED` | Registro de abrigo exige e-mail confirmado. |
+| `/v2/pets` | `GET` | Público | Listagem pública para adotantes. |
+| `/v2/pets/{id}` | `GET` | Público | Detalhes públicos e fotos do animal. |
+| `/v2/pets` | `POST` | `ROLE_SHELTER` + `SCOPE_VERIFIED` | Apenas abrigos verificados cadastram pets. |
+| `/v2/pets/{id}` | `PUT` | Guardião Dono ou `ROLE_ADMIN` | Prevenção de IDOR: só o dono ou admin edita o pet. |
+| `/v1/terms` | `POST`, `PATCH` | `ROLE_ADMIN` | Gestão de versões de Termos de Uso. |
+
+## Revogação de Sessão e Token Blocklist
+
+Quando um usuário faz logout ou altera sua senha, os tokens vigentes precisam ser invalidados imediatamente, mesmo sendo stateless:
+- O `TokenBlocklistService` grava o token no Redis com TTL igual ao tempo restante de validade do JWT.
+- A cada requisição, o `JwtAuthenticationFilter` consulta o Redis para garantir que o token apresentado não está na blocklist.
+- Para tolerar oscilações de rede no Redis, o `TokenBlocklistService` conta com `@Retry(name = "tokenBlocklist")` do Resilience4j com backoff exponencial.

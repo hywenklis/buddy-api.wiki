@@ -1,27 +1,28 @@
-# 📜 Endpoints — Pets V1 (Legado)
+# Endpoints de Pets V1 (Legado)
 
-Este documento registra os endpoints legados da versão 1 (`/v1/pets`), mantidos temporariamente para retrocompatibilidade e destinados à depreciação.
-
----
-
-## 1. `GET /v1/pets` — Listagem Legada (HATEOAS)
-
-- **Status:** 🟡 Depreciado em favor de `GET /v2/pets`.
-- **Formato de Saída:** Utiliza links HATEOAS (`_links`, `PagedModel`).
-- **Limitação:** Utiliza Specifications legadas baseadas em strings soltas, propensas a falhas de refatoração.
+Rotas legadas da versão 1 (`/v1/pets`), mantidas temporariamente para compatibilidade até a migração completa dos clientes.
 
 ---
 
-## 2. `POST /v1/pets/register` — Cadastro de Pet Legado
+## 1. Listagem Legada
+`GET /v1/pets`
 
-- **Status:** 🟡 Depreciado em favor de `POST /v2/pets`.
-- **Autenticação:** Requerida (`ROLE_SHELTER` + `SCOPE_VERIFIED`).
-- **Limitação:** Exige envio explícito de IDs de relacionamentos legados (`shelter_id`).
+- **Status:** Depreciado em favor de `GET /v2/pets`.
+- **Formato:** Utiliza paginação HATEOAS com envelopes `_links`.
+- **Limitação:** Utiliza Criteria API manual com nomes de colunas em strings puras.
 
 ---
 
-## 🗓️ Plano de Descontinuação (Deprecation Roadmap)
+## 2. Cadastro Legado
+`POST /v1/pets/register`
 
-1. **Migração do Frontend:** O frontend oficial passa a consumir exclusivamente a rota `/v2/pets`.
-2. **Desativação de Rotas:** Os endpoints `/v1/pets/*` retornarão cabeçalho HTTP `Sunset` e `Warning: 299 - "Deprecated API"`.
-3. **Purga do Código:** Remoção definitiva das classes de controle e serviços legados V1 após homologação do V2.
+- **Status:** Depreciado em favor de `POST /v2/pets`.
+- **Limitação:** Exige envio de IDs do modelo relacional legado no corpo da requisição.
+
+---
+
+## Cronograma de Desativação
+
+1. **Fase Atual:** Endpoints V1 ativos em modo de compatibilidade.
+2. **Próxima Fase:** Emissão de headers HTTP `Sunset` e avisos de depreciação nas respostas.
+3. **Fase Final:** Remoção das classes controladoras e entidades JPA legadas.
