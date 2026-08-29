@@ -1,257 +1,174 @@
-O **Buddy API** utiliza um banco de dados **PostgreSQL**, gerenciado por **Flyway** para versionamento de esquemas. A evolução do projeto resultou em dois modelos de dados que coexistem atualmente: o **Modelo V1 (Legacy)**, mais simples e centrado em abrigos, e o **Modelo V2 (Atual)**, mais robusto e centrado em contas e perfis. O Modelo V2 é o alvo para todas as novas funcionalidades e representa o futuro da aplicação.
+O banco de dados do **Buddy API** é baseado no **PostgreSQL 15**, com versionamento de schema estritamente controlado pelo **Flyway**.
 
-Esta documentação descreve ambos os modelos, seus diagramas ER, e as motivações por trás da transição.
-
----
-
-## Princípios do Modelo de Dados
-
-- **Flexibilidade**: O Modelo V2 suporta múltiplos tipos de perfis (usuário, abrigo, admin) e cenários complexos de adoção.
-- **Escalabilidade**: A estrutura centrada em contas e perfis facilita a adição de novas funcionalidades.
-- **Rastreabilidade**: O Modelo V2 inclui histórico de status e acompanhamento pós-adoção para maior transparência.
-- **Manutenibilidade**: O uso do Flyway garante migrações controladas e consistentes.
+A aplicação passou por uma evolução estrutural significativa: a transição do **Modelo V1 (Legacy)**, centrado na figura isolada do abrigo, para o **Modelo V2 (Moderno)**, um modelo relacional robusto centrado no agregado de **Contas e Perfis Multi-Perfil** com suporte a múltiplos papéis (`USER`, `SHELTER`, `ADMIN`), catálogo avançado de pets (`pet_v2`), galeria de imagens ordenada e fluxo completo de adoção.
 
 ---
 
-## Modelo V1 (Legacy)
+## 🏗️ Princípios de Modelagem de Dados
 
-O Modelo V1 foi projetado para o caso de uso inicial: conectar abrigos (`shelter`) a pets e gerenciar pedidos de adoção simples. Ele é centrado na entidade `shelter` e possui uma estrutura minimalista.
-
-### Diagrama ER - Modelo V1
-
-```mermaid
-erDiagram
-    shelter {
-        UUID id PK "Identificador do abrigo"
-        varchar name_shelter "Nome do abrigo"
-        varchar email "E-mail de contato"
-        varchar cpf_responsible "CPF do responsável"
-    }
-    pet {
-        UUID id PK "Identificador do pet"
-        UUID shelter_id FK "Referência ao abrigo"
-        varchar name "Nome do pet"
-        varchar specie "Espécie (ex.: cão, gato)"
-        varchar gender "Gênero"
-    }
-    pet_image {
-        UUID id PK "Identificador da imagem"
-        UUID pet_id FK "Referência ao pet"
-        varchar image_url "URL da imagem"
-    }
-    adoption_request {
-        UUID id PK "Identificador do pedido"
-        UUID pet_id FK "Referência ao pet"
-        UUID shelter_id FK "Referência ao abrigo"
-        varchar user_name "Nome do solicitante"
-        varchar user_email "E-mail do solicitante"
-    }
-
-    shelter ||--o{ pet : "possui"
-    pet ||--o{ pet_image : "possui"
-    pet ||--o{ adoption_request : "recebe"
-    shelter ||--o{ adoption_request : "gerencia"
-```
-
-### Características do Modelo V1
-- **Simplicidade**: Focado em abrigos como entidade central, com pets vinculados diretamente.
-- **Limitações**:
-  - Não suporta múltiplos perfis por usuário (ex.: um usuário também ser um abrigo).
-  - Pedidos de adoção (`adoption_request`) são básicos, sem suporte a questionários ou rastreamento de status.
-  - Não há acompanhamento pós-adoção.
-- **Uso Atual**: Mantido para compatibilidade com funcionalidades legadas, mas não recebe novas features.
+1. **Chaves Primárias UUID:** Todas as tabelas utilizam identificadores universais únicos (`UUID`), prevenindo enumeração sequencial e facilitando integrações distribuídas.
+2. **Separação entre Identidade (`account`) e Papel (`profile`):** Uma conta autenticável possui credenciais únicas (e-mail e senha) e pode possuir múltiplos perfis associados (ex.: um usuário pode ser adotante `USER` e simultaneamente membro de um abrigo `SHELTER`).
+3. **Auditoria Padronizada:** Campos temporais padronizados em snake_case (`creation_date`, `updated_date`, `deletion_date`) para rastreabilidade de lifecycle.
+4. **Validações de Integridade em Dupla Camada:**
+   - **Banco de Dados (PostgreSQL):** Chaves estrangeiras com `ON DELETE RESTRICT` ou `CASCADE`, constraints `NOT NULL`, e `CHECK constraints` para enums.
+   - **Camada JPA:** Validações de invariantes via anotações `@PrePersist` / `@PreUpdate` e Bean Validation no Java.
+5. **Idempotência em Migrações Flyway:** Scripts SQL construídos com blocos transacionais seguros (`DO $$`) para permitir execuções repetidas sem efeitos colaterais.
 
 ---
 
-## Modelo V2 (Atual e Futuro)
-
-O Modelo V2 é centrado na entidade `account` como agregado raiz, com `profile` permitindo múltiplos papéis (usuário, abrigo, admin). Ele é mais robusto, suporta fluxos complexos de adoção e inclui rastreamento de status e acompanhamento pós-adoção.
-
-### Diagrama ER - Modelo V2
+## 🗺️ Diagrama Entidade-Relacionamento — Modelo V2 (Moderno)
 
 ```mermaid
 erDiagram
     account {
-        UUID account_id PK "Identificador da conta"
-        varchar email "E-mail de autenticação"
-        varchar password "Senha criptografada"
-        boolean is_verified "Conta verificada?"
+        UUID account_id PK "Identificador único da conta"
+        varchar email UK "E-mail de login (único)"
+        varchar password "Hash BCrypt da senha"
+        boolean is_verified "E-mail confirmado (SCOPE_VERIFIED)"
+        timestamp creation_date "Data de criação"
+        timestamp updated_date "Data de atualização"
     }
+
     profile {
-        UUID profile_id PK "Identificador do perfil"
-        UUID account_id FK "Referência à conta"
-        varchar name "Nome do perfil"
-        varchar profile_type "USER, SHELTER, ADMIN"
-        boolean is_deleted "Exclusão lógica"
+        UUID profile_id PK "Identificador único do perfil"
+        UUID account_id FK "Vínculo com a conta"
+        varchar name "Nome de exibição ou Razão Social"
+        varchar profile_type "USER | SHELTER | ADMIN"
+        boolean is_deleted "Exclusão lógica (soft delete)"
+        timestamp creation_date "Data de criação"
+        timestamp updated_date "Data de atualização"
     }
+
     address {
         UUID address_id PK "Identificador do endereço"
-        UUID profile_id FK "Referência ao perfil"
-        varchar street "Rua"
+        UUID profile_id FK "Perfil associado"
+        varchar street "Logradouro"
+        varchar number "Número"
         varchar city "Cidade"
-        decimal latitude "Latitude"
-        decimal longitude "Longitude"
+        varchar state "Estado (UF)"
+        varchar zip_code "CEP"
+        decimal latitude "Coordenada Latitude"
+        decimal longitude "Coordenada Longitude"
     }
+
     pet_v2 {
-        UUID pet_v2_id PK "Identificador do pet"
-        UUID profile_id FK "Guardião do pet"
-        varchar name "Nome do pet"
-        varchar species "Espécie"
+        UUID pet_v2_id PK "Identificador do pet V2"
+        UUID profile_id FK "Guardião responsável (SHELTER / USER)"
+        varchar name "Nome do animal"
+        varchar species "DOG | CAT"
+        varchar gender "MALE | FEMALE"
+        int approximate_age "Idade aproximada (em meses ou anos)"
+        date age_report_date "Data de referência do registro da idade"
+        decimal size "Porte / Tamanho"
+        decimal weight "Peso estimado (kg)"
+        boolean neutered "Castrado?"
         boolean is_for_adoption "Disponível para adoção?"
+        text description "Histórico e descrição"
+        timestamp creation_date "Data de cadastro"
+        timestamp updated_date "Data de atualização"
     }
+
     image {
         UUID image_id PK "Identificador da imagem"
-        UUID profile_id FK "Avatar do perfil (opcional)"
-        UUID pet_v2_id FK "Foto do pet (opcional)"
-        varchar file_path "Caminho do arquivo"
-        boolean is_avatar "É avatar do perfil?"
+        UUID profile_id FK "Avatar do perfil (opcional XOR)"
+        UUID pet_v2_id FK "Foto do pet V2 (opcional XOR)"
+        varchar file_path "URL ou caminho de armazenamento"
+        int display_order "Ordem de exibição (0 = foto de capa)"
+        boolean is_avatar "Flag indicativa de avatar"
+        timestamp creation_date "Data de upload"
     }
-    adoption_questionnaire {
-        UUID adoption_questionnaire_id PK "Identificador do questionário"
-        boolean has_other_pets "Possui outros pets?"
-        varchar motivation "Motivação para adoção"
-    }
+
     adoption_request_v2 {
         UUID adoption_request_v2_id PK "Identificador do pedido"
-        UUID pet_v2_id FK "Referência ao pet"
+        UUID pet_v2_id FK "Pet solicitado"
         UUID adopter_profile_id FK "Perfil do adotante"
-        UUID pet_guardian_profile_id FK "Perfil do guardião"
-        UUID adoption_questionnaire_id FK "Questionário"
+        UUID pet_guardian_profile_id FK "Perfil do guardião / abrigo"
+        UUID adoption_questionnaire_id FK "Questionário preenchido"
+        varchar current_status "Status atual do processo"
+        timestamp creation_date "Data do pedido"
     }
+
     adoption_status_history {
-        UUID status_id PK "Identificador do status"
-        UUID adoption_request_v2_id FK "Referência ao pedido"
-        UUID profile_id FK "Quem alterou o status"
-        varchar status_name "Nome do status"
+        UUID status_id PK "Identificador do histórico"
+        UUID adoption_request_v2_id FK "Pedido de adoção"
+        UUID profile_id FK "Autor da mudança de status"
+        varchar adoption_status "Status (CHECK constraint)"
+        text comments "Observações da mudança"
+        timestamp creation_date "Data do evento"
     }
+
     adoption_post_follow_up {
         UUID follow_up_id PK "Identificador do acompanhamento"
-        UUID adoption_request_v2_id FK "Referência ao pedido"
-        UUID profile_id FK "Quem criou o relatório"
-        text report "Relatório de acompanhamento"
+        UUID adoption_request_v2_id FK "Adoção concluída"
+        UUID profile_id FK "Avaliador / Guardião"
+        varchar adaptation_status "IN_PROGRESS | ADAPTED | STRUGGLING | RETURNED"
+        text report "Relatório de adaptação do animal"
+        timestamp creation_date "Data do relatório"
     }
 
-    account ||--o{ profile : "possui"
-    profile ||--o{ address : "possui"
-    profile ||--o{ pet_v2 : "é guardião de"
-    profile ||--o{ image : "possui (avatar)"
-    pet_v2 ||--o{ image : "possui (fotos)"
-    adoption_request_v2 ||--|| adoption_questionnaire : "contém"
-    adoption_request_v2 ||--|| pet_v2 : "é para"
-    adoption_request_v2 ||--|| profile : "é solicitado por (adotante)"
-    adoption_request_v2 ||--|| profile : "é gerenciado por (guardião)"
-    adoption_request_v2 ||--o{ adoption_status_history : "tem"
-    adoption_request_v2 ||--o{ adoption_post_follow_up : "tem"
-```
-
-### Características do Modelo V2
-- **Flexibilidade**: Suporta múltiplos perfis por conta (`profile_type: USER, SHELTER, ADMIN`), substituindo a tabela `shelter` do V1.
-- **Robustez**: Inclui questionários de adoção (`adoption_questionnaire`), histórico de status (`adoption_status_history`) e acompanhamento pós-adoção (`adoption_post_follow_up`).
-- **Polimorfismo**: A tabela `image` armazena imagens de perfis (avatares) e pets, com um campo `is_avatar` para distinção.
-- **Geolocalização**: A tabela `address` inclui coordenadas (`latitude`, `longitude`) para funcionalidades baseadas em localização.
-- **Uso Atual**: Base para todas as novas funcionalidades, como fluxos avançados de adoção e verificação de contas.
-
----
-
-## Comparação: Modelo V1 vs. Modelo V2
-
-| Aspecto                  | Modelo V1 (Legacy)                              | Modelo V2 (Atual)                              |
-|--------------------------|------------------------------------------------|-----------------------------------------------|
-| **Entidade Central**     | `shelter`                                      | `account` e `profile`                         |
-| **Suporte a Perfis**     | Apenas abrigos                                 | Usuários, abrigos e administradores           |
-| **Adoção**               | Pedidos simples (`adoption_request`)           | Pedidos complexos com questionários e histórico |
-| **Imagens**              | Apenas para pets (`pet_image`)                 | Polimórfica para perfis e pets (`image`)      |
-| **Acompanhamento**       | Não suporta                                    | Suporta pós-adoção (`adoption_post_follow_up`) |
-| **Geolocalização**       | Não suporta                                    | Suportada via `address`                       |
-| **Manutenção**           | Limitada a legado                              | Ativa, com novas funcionalidades              |
-
----
-
-## Estratégia de Migração
-
-A coexistência dos modelos V1 e V2 é temporária. A migração para o Modelo V2 está em andamento, com as seguintes etapas:
-
-1. **Mapeamento de Dados**:
-   - Migrar `shelter` para `account` e `profile` (com `profile_type: SHELTER`).
-   - Converter `pet` em `pet_v2`, vinculando ao `profile_id` do guardião.
-   - Transferir `pet_image` para `image`, ajustando para o modelo polimórfico.
-   - Transformar `adoption_request` em `adoption_request_v2`, incluindo questionários.
-
-2. **Scripts Flyway**:
-   - Criar scripts SQL para copiar e transformar dados do Modelo V1 para o Modelo V2.
-   - Usar transações para garantir consistência durante a migração.
-
-3. **Refatoração de Código**:
-   - Atualizar serviços e controladores para usar apenas o Modelo V2.
-   - Depreciar endpoints legados (ex.: `/v1/pets`) e redirecionar para novos endpoints (ex.: `/v2/pets`).
-
-4. **Testes**:
-   - Executar testes de integração para validar a migração de dados.
-   - Garantir que funcionalidades legadas continuem funcionando até a remoção completa do Modelo V1.
-
-5. **Remoção do Modelo V1**:
-   - Após migração completa, dropar tabelas do Modelo V1 via Flyway.
-
----
-
-## Configuração no Flyway
-
-O Flyway gerencia as migrações do banco de dados com scripts versionados. Exemplo de estrutura:
-
-```bash
-src/main/resources/db/migration/
-├── V1__create_model_v1.sql        # Criação do Modelo V1
-├── V2__create_model_v2.sql        # Criação do Modelo V2
-├── V3__migrate_shelter_to_profile.sql  # Migração de shelter para profile
-├── V4__migrate_pet_to_pet_v2.sql  # Migração de pet para pet_v2
-```
-
-Exemplo de script (`V3__migrate_shelter_to_profile.sql`):
-
-```sql
--- Criar conta para cada shelter
-INSERT INTO account (account_id, email, password, is_verified)
-SELECT gen_random_uuid(), email, 'TEMP_PASSWORD', true
-FROM shelter;
-
--- Criar perfil para cada shelter
-INSERT INTO profile (profile_id, account_id, name, profile_type, is_deleted)
-SELECT gen_random_uuid(), a.account_id, s.name_shelter, 'SHELTER', false
-FROM shelter s
-JOIN account a ON s.email = a.email;
+    account ||--o{ profile : "possui 1..N"
+    profile ||--o{ address : "possui 0..N"
+    profile ||--o{ pet_v2 : "é guardião de 0..N"
+    profile ||--o{ image : "possui avatar (XOR)"
+    pet_v2 ||--o{ image : "possui galeria de fotos (XOR)"
+    pet_v2 ||--o{ adoption_request_v2 : "recebe pedidos"
+    profile ||--o{ adoption_request_v2 : "solicita como adotante"
+    adoption_request_v2 ||--o{ adoption_status_history : "possui histórico"
+    adoption_request_v2 ||--o{ adoption_post_follow_up : "possui relatórios pós-adoção"
 ```
 
 ---
 
-## Benefícios do Modelo V2
+## 🧩 Detalhamento das Entidades e Regras de Integridade
 
-- **Flexibilidade**: Suporta múltiplos tipos de perfis e cenários de uso (ex.: adoção, administração).
-- **Rastreabilidade**: Histórico de status e acompanhamento pós-adoção aumentam a transparência.
-- **Escalabilidade**: Estrutura modular facilita a adição de novas entidades e funcionalidades.
-- **Manutenibilidade**: O uso de Flyway garante migrações seguras e controladas.
+### 1. `ImageEntity` e a Constraint XOR
+A tabela `image` atua como repositório polimórfico de mídia. Para garantir integridade estrita:
+- Uma imagem **deve** pertencer a um `profile` (avatar) OU a um `pet_v2` (galeria do animal), **mas nunca a ambos e nunca a nenhum**.
+- Essa regra é validada na entidade JPA via método `@PrePersist` / `@PreUpdate`:
+  ```java
+  @PrePersist
+  @PreUpdate
+  private void validateExclusiveRelationship() {
+      boolean hasProfile = this.profile != null;
+      boolean hasPet = this.petV2 != null;
+      if (hasProfile == hasPet) {
+          throw new DomainException("Image must be associated with either a Profile or a PetV2, but not both or neither.");
+      }
+  }
+  ```
+- O atributo `display_order` (`nullable = false`) estabelece a ordem da galeria. O registro com `display_order = 0` é automaticamente selecionado como `coverImageUrl` no resumo de listagem (`GET /v2/pets`).
+
+### 2. `PetV2Entity` e Rastreabilidade Temporal de Idade
+- O campo `approximate_age` armazena a idade no momento do cadastro.
+- O campo `age_report_date` é preenchido automaticamente com `LocalDate.now()` pelo serviço de domínio. Isso permite que a aplicação calcule a idade aproximada atualizada em tempo de execução sem necessitar de rotinas batch de atualização diária.
+
+### 3. Enums e CHECK Constraints (Milestone 4)
+- **`AdaptationStatusEnum`:** Padronizado com 4 estados (`IN_PROGRESS`, `ADAPTED`, `STRUGGLING`, `RETURNED`) com validação no PostgreSQL via migration `V20260827_2`.
+- **`adoption_status_history`:** Coluna padronizada para `adoption_status` com CHECK constraint via migration `V20260827_3`.
+- **`ShelterMemberEntity`:** Correção do typo de auditoria `enty_date` → `entry_date` via migration `V20260827_1`.
 
 ---
 
-## Limitações
+## 📜 Histórico de Migrações Flyway
 
-- **Coexistência Temporária**: A manutenção de dois modelos aumenta a complexidade até a migração completa.
-- **Custo de Migração**: A transformação de dados legados exige scripts complexos e testes rigorosos.
-- **Performance**: A tabela `image` polimórfica pode exigir índices adicionais para consultas frequentes.
+As migrações do banco de dados residem em `src/main/resources/db/migration/`:
 
----
-
-## Próximos Passos
-
-- **Concluir Migração**: Finalizar a migração de dados e remover o Modelo V1.
-- **Otimização de Consultas**: Criar índices para consultas frequentes em `image` e `adoption_request_v2`.
-- **Funcionalidades Avançadas**: Implementar busca por geolocalização usando `latitude` e `longitude` da tabela `address`.
-- **Documentação**: Criar guias detalhados para desenvolvedores sobre a interação com o Modelo V2.
+| Versão | Descrição | Objetivo |
+|---|---|---|
+| `V1__init_schema.sql` | Criação do schema inicial V1 | Tabelas legadas `shelter`, `pet`, `pet_image`, `adoption_request` |
+| `V2__init_schema_v2.sql` | Criação das tabelas do Modelo V2 | Tabelas `account`, `profile`, `address`, `pet_v2`, `image`, `adoption_request_v2` |
+| `V20260827_1__fix_shelter_member_audit_columns.sql` | Correção de colunas de auditoria | Renomeia `enty_date` → `entry_date` e padroniza `creation_date`/`updated_date` |
+| `V20260827_2__add_adaptation_status_check_constraint.sql` | CHECK Constraint em `adoption_post_follow_up` | Valida estados `IN_PROGRESS`, `ADAPTED`, `STRUGGLING`, `RETURNED` |
+| `V20260827_3__fix_adoption_status_history_column_name.sql` | Padronização em `adoption_status_history` | Renomeia `status_name` → `adoption_status` com CHECK constraint |
+| `V20260827_4__backfill_pet_to_pet_v2.sql` | Script idempotente de migração de dados | Transfere dados de `shelter`/`pet` legados para `profile`, `pet_v2` e `image` |
 
 ---
 
-## Referências
+## 🔄 Script de Backfill Idempotente (`V20260827_4`)
 
-- [PostgreSQL Documentation](https://www.postgresql.org/docs/)
-- [Flyway Documentation](https://flywaydb.org/documentation/)
-- [Entity-Relationship Diagrams with Mermaid](https://mermaid.js.org/syntax/entityRelationshipDiagram.html)
-- [Buddy API Wiki](https://github.com/hywenklis/buddy-api/wiki)
+Para garantir uma migração suave sem perda de dados históricos, a migration `V20260827_4` executa um bloco anônimo transacional (`DO $$`) no PostgreSQL:
+
+1. Localiza registros em `shelter` e cria contas/perfis correspondentes no V2 (se ainda não existirem).
+2. Converte registros da tabela legada `pet` para `pet_v2`, associando ao `profile_id` correto do guardião.
+3. Transfere URLs de `pet_image` para a tabela `image`, definindo `display_order = 0` para a primeira imagem.
+4. O script é 100% idempotente (pode ser executado repetidas vezes sem duplicar linhas ou lançar violações de chave primária).

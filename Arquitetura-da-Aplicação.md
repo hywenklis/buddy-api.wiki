@@ -1,168 +1,163 @@
-O **Buddy API** adota uma **Arquitetura em Camadas por Domínio** (Layered Architecture by Domain), implementada como um **Monolito com Separação por Pacotes** (Package-by-Domain). Essa abordagem é inspirada na **Arquitetura Hexagonal** (Portas e Adaptadores) e na **Arquitetura Limpa** (Clean Architecture), adaptadas de forma pragmática para o ecossistema **Spring Boot**.
+O **Buddy API** adota uma **Arquitetura em Camadas por Domínio** (Layered Architecture by Domain), estruturada como um **Monolito Modular com Separação por Pacotes** (Package-by-Domain). Essa abordagem é fundamentada nos princípios da **Arquitetura Hexagonal** (Ports and Adapters) e da **Clean Architecture**, balanceadas de forma pragmática para o ecossistema **Java 21** e **Spring Boot 4.0.1**.
 
-O objetivo principal é **isolar a lógica de negócio** (o Domínio) das camadas tecnológicas, como interfaces web, persistência de dados e integrações externas, promovendo modularidade, testabilidade e manutenção.
-
----
-
-## Princípios da Arquitetura
-
-- **Separação de Responsabilidades**: Cada camada tem uma função específica, garantindo que a lógica de negócio permaneça independente de tecnologias externas.
-- **Inversão de Dependências**: Todas as dependências apontam para o Domínio, que é o núcleo da aplicação.
-- **Modularidade**: A separação por pacotes reflete contextos de negócio (ex.: `account`, `pet`, `adoption`), facilitando a evolução para microsserviços, se necessário.
-- **Pragmatismo**: A implementação equilibra os conceitos teóricos da Arquitetura Hexagonal e Limpa com as conveniências do Spring Boot.
+O objetivo central é **isolar rigorosamente a lógica de negócio** (o Domínio) dos detalhes tecnológicos (frameworks, persistência, bibliotecas de serialização e clientes HTTP), garantindo testabilidade determinística, baixo acoplamento e manutenibilidade a longo prazo.
 
 ---
 
-## Diagrama da Arquitetura Interna
+## 🏛️ Princípios Arquiteturais Fundamentais
 
-O diagrama abaixo ilustra as camadas da aplicação e suas interações. As **setas sólidas** (`→`) representam o fluxo principal de chamadas, enquanto as **setas pontilhadas** (`⤍`) indicam dependências de suporte.
+1. **Isolamento e Pureza do Domínio:** A lógica de negócio reside exclusivamente nos serviços e entidades de domínio (`com.buddy.api.domains.*`). Nenhum repositório ou serviço de infraestrutura vaza regras para fora de sua fronteira.
+2. **Inversão de Dependências (DIP):** As camadas externas (Web, Integrations, Commons) dependem de contratos públicos e abstrações (Portas/Interfaces) expostas pelo Domínio.
+3. **Comunicação Inter-Domínio Estrita:** Um domínio não pode injetar diretamente repositórios JPA de outro domínio. Toda interação entre contextos ocorre exclusivamente através de interfaces de serviço (ex.: `CreatePetV2Impl` utiliza `FindAccount` e `FindProfile`, nunca `AccountRepository` ou `ProfileRepository`).
+4. **Imutabilidade e Records:** Contratos de API (Requests, Responses e paginação com `PageResponse<T>`) utilizam Java Records imutáveis.
+5. **Constructor Injection Obrigatório:** Eliminação de Field Injection (`@Autowired` em atributos privados) em favor de injeção por construtor (`final` fields com Lombok `@RequiredArgsConstructor` ou interfaces MapStruct com `injectionStrategy = InjectionStrategy.CONSTRUCTOR`).
+6. **Sincronização Transacional Confiável:** Operações que afetam múltiplos subsistemas (ex.: PostgreSQL e Redis) utilizam eventos de domínio com `@TransactionalEventListener(phase = AFTER_COMMIT)`, eliminando inconsistências de Dual-Write.
+
+---
+
+## 🗺️ Diagrama da Arquitetura Interna
+
+O diagrama abaixo ilustra o fluxo de controle e as dependências entre camadas:
 
 ```mermaid
 graph TD
-    subgraph Camada_de_Adaptadores_Primarios
-        Web[Camada Web @RestController com.buddy.api.web]
-    end
-    subgraph Camada_de_Dominio_Nucleo
-        Domain[Domínio Serviços, Entidades, Portas com.buddy.api.domains]
-    end
-    subgraph Camada_de_Adaptadores_Secundarios
-        Integrations[Integrações @FeignClient, @Service com.buddy.api.integrations]
-    end
-    subgraph Camada_de_Suporte
-        Commons[Commons Infraestrutura Técnica com.buddy.api.commons]
+    subgraph Camada_Adaptadores_Primarios["Camada Web (Adaptadores Primários — com.buddy.api.web)"]
+        WebControllers["@RestController (ex: PetV2Controller, AuthController)"]
+        WebMappers["MapStruct Interfaces (Constructor Injection)"]
+        WebContracts["Requests & Responses (Java Records, PageResponse<T>)"]
     end
 
-    Web -->|Chama| Domain
-    Domain -->|Usa| Integrations
-    Web -->|Depende| Commons
-    Domain -->|Depende| Commons
-    Integrations -->|Depende| Commons
+    subgraph Camada_Dominio_Nucleo["Camada de Domínio (Núcleo de Negócio — com.buddy.api.domains)"]
+        DomainPorts["Portas de Entrada (Interfaces de Serviço ex: CreatePetV2, FindProfile)"]
+        DomainServices["Implementações de Domínio (ex: CreatePetV2Impl, FindAccountImpl)"]
+        DomainEntities["Entidades JPA (ex: PetV2Entity, AccountEntity)"]
+        DomainRepositories["Repositórios JPA (ex: PetV2Repository, ProfileRepository)"]
+        DomainEvents["Eventos de Domínio (ex: PasswordResetEvent)"]
+    end
 
-    style Web fill:#D6EAF8,stroke:#333
-    style Domain fill:#F9E79F,stroke:#333
-    style Integrations fill:#D5F5E3,stroke:#333
-    style Commons fill:#EAECEE,stroke:#333
+    subgraph Camada_Adaptadores_Secundarios["Camada de Integrações (Adaptadores Secundários — com.buddy.api.integrations)"]
+        FeignClients["Clientes Feign (ex: ManagerClient)"]
+        ACLServices["Anti-Corruption Layer (ex: ManagerService)"]
+        ErrorDecoders["CustomErrorDecoder & Resiliência"]
+    end
+
+    subgraph Camada_Suporte_Infra["Camada Commons & Infraestrutura (com.buddy.api.commons)"]
+        Security["Spring Security (JWT, Cookies HttpOnly, CORS)"]
+        RateLimit["Rate Limiting AOP (Bucket4j + Redis)"]
+        Resilience["Resilience4j (@Retry, CircuitBreakers)"]
+        CacheInfra["RedisCacheManager (Jackson Polymorphic Protection)"]
+        Exceptions["Hierarquia de Exceções (DomainException, etc.)"]
+    end
+
+    WebControllers -->|1. Valida & Mapeia DTO| WebMappers
+    WebControllers -->|2. Invoca Porta| DomainPorts
+    DomainPorts -.->|Implementada por| DomainServices
+    DomainServices -->|3. Persiste & Consulta| DomainRepositories
+    DomainServices -->|4. Regras de Entidade| DomainEntities
+    DomainServices -->|5. Publica Eventos| DomainEvents
+    DomainServices -->|6. Interage com outros domínios via| DomainPorts
+    DomainServices -->|7. Dispara Integração| ACLServices
+    ACLServices -->|8. HTTP Externo| FeignClients
+    
+    Camada_Adaptadores_Primarios -->|Aplica Guardrails| Camada_Suporte_Infra
+    Camada_Dominio_Nucleo -->|Aplica Guardrails| Camada_Suporte_Infra
+    Camada_Adaptadores_Secundarios -->|Aplica Guardrails| Camada_Suporte_Infra
+
+    style Camada_Adaptadores_Primarios fill:#D6EAF8,stroke:#2980B9,stroke-width:2px
+    style Camada_Dominio_Nucleo fill:#F9E79F,stroke:#D4AC0D,stroke-width:2px
+    style Camada_Adaptadores_Secundarios fill:#D5F5E3,stroke:#27AE60,stroke-width:2px
+    style Camada_Suporte_Infra fill:#EAECEE,stroke:#7F8C8D,stroke-width:2px
 ```
-
-### Explicação do Diagrama
-- **Camada Web**: Recebe requisições HTTP e as converte em chamadas ao Domínio.
-- **Domínio**: Contém a lógica de negócio, incluindo serviços, entidades e interfaces (Portas).
-- **Integrações**: Gerencia comunicações com sistemas externos via clientes HTTP (ex.: Feign).
-- **Commons**: Fornece infraestrutura técnica compartilhada, como exceções e configurações.
 
 ---
 
-## Diagrama de Contexto do Sistema
+## 🌐 Diagrama de Contexto do Sistema
 
-O diagrama de contexto mostra como o **Buddy API** interage com clientes e sistemas externos.
+Visão macro das interações entre usuários, frontends, APIs e sistemas externos:
 
 ```mermaid
-graph TD
-    subgraph Clientes
-        Adopter[Adotante/Tutor]
-        Shelter[Abrigo/Guardião]
-    end
-    subgraph Sistema_Buddy
-        BuddyAPI[Buddy API Sistema Atual]
-    end
-    subgraph Sistemas_Externos
-        Frontend[Frontend Buddy Client]
-        ManagerAPI[Manager API E-mails]
-        ConfigServer[Jaiminho Config Server]
-        Jenkins[Jenkins Deploy]
+graph LR
+    subgraph Usuarios["Usuários Finais"]
+        Adopter["🧑 Adotante / Tutor"]
+        ShelterUser["🏠 Abrigo / Guardião"]
+        AdminUser["🛡️ Administrador"]
     end
 
-    Adopter -->|Usa| Frontend
-    Shelter -->|Usa| Frontend
-    Frontend -->|Chama API| BuddyAPI
-    BuddyAPI -->|Envia e-mails| ManagerAPI
-    BuddyAPI -->|Lê configurações| ConfigServer
-    Jenkins -->|Faz deploy| BuddyAPI
+    subgraph Frontend["Clientes Web & Mobile"]
+        ClientApp["💻 Buddy Client (Next.js 15 · FSD)"]
+    end
 
-    style BuddyAPI fill:#F9E79F,stroke:#333
-    style Frontend fill:#D6EAF8,stroke:#333
-    style ManagerAPI fill:#D5F5E3,stroke:#333
-    style ConfigServer fill:#D5F5E3,stroke:#333
-    style Jenkins fill:#D5F5E3,stroke:#333
-    style Adopter fill:#EAECEE,stroke:#333
-    style Shelter fill:#EAECEE,stroke:#333
+    subgraph Backend["Buddy API (Spring Boot 4.0.1)"]
+        APIGateway["REST API (CORS Nativo, Rate Limit Bucket4j)"]
+        AuthModule["Módulo de Autenticação & RBAC"]
+        PetV2Module["Módulo de Pets V2 (PageResponse, Specs Modulares)"]
+        AccountModule["Módulo de Contas & Perfis Multi-Perfil"]
+    end
+
+    subgraph Infraestrutura["Armazenamento & Cache"]
+        PostgresDB[("🐘 PostgreSQL 15\n(Flyway Migrations)")]
+        RedisCache[("⚡ Redis 7\n(Tokens, Cache, Rate Limit)")]
+    end
+
+    subgraph SistemasExternos["Sistemas Externos"]
+        ManagerAPI["📧 Manager API (Serviço de E-mails)"]
+    end
+
+    Adopter -->|Navega & Adota| ClientApp
+    ShelterUser -->|Cadastra Pets & Abrigo| ClientApp
+    AdminUser -->|Gerencia & Modera| ClientApp
+
+    ClientApp -->|HTTP + Cookies HttpOnly| APIGateway
+    APIGateway --> AuthModule
+    APIGateway --> PetV2Module
+    APIGateway --> AccountModule
+
+    AuthModule --> PostgresDB
+    AuthModule --> RedisCache
+    PetV2Module --> PostgresDB
+    AccountModule --> PostgresDB
+
+    AuthModule -->|Disparo Assíncrono| ManagerAPI
+    AccountModule -->|Notificação de Verificação| ManagerAPI
 ```
 
-### Explicação do Diagrama
-- **Clientes**: Adotantes e abrigos interagem via Frontend.
-- **Frontend**: Faz chamadas HTTP ao Buddy API.
-- **Sistemas Externos**:
-  - **Manager API**: Gerencia envio de e-mails.
-  - **Jaiminho Config Server**: Fornece configurações dinâmicas.
-  - **Jenkins**: Automatiza o deploy do Buddy API.
+---
+
+## 📦 Estrutura Detalhada de Pacotes
+
+A estrutura do código-fonte em `src/main/java/com/buddy/api/` organiza-se por camadas e contextos funcionais:
+
+### 1. `com.buddy.api.web` (Adaptador Primário Web)
+- **Controladores (`*.controllers`):** Recebem requisições HTTP REST, aplicam documentação OpenAPI Swagger (`*ControllerDoc`), validam parâmetros de entrada com Bean Validation (`@Valid`, `@PositiveOrZero`, etc.) e delegam a execução para as portas de serviço de domínio.
+- **Requisições & Respostas (`*.requests`, `*.responses`):** Records Java imutáveis representando o contrato de entrada e saída da API.
+- **Mapeadores (`*.mappers`):** Interfaces MapStruct com `injectionStrategy = InjectionStrategy.CONSTRUCTOR` responsáveis por converter DTOs web para modelos de domínio e vice-versa.
+- **Paginação Padronizada (`PageResponse<T>`):** Record genérico contendo `content`, `page`, `size`, `totalElements`, `totalPages` e flags de paginação (`first`, `last`), substituindo completamente frameworks pesados de HATEOAS.
+
+### 2. `com.buddy.api.domains` (Núcleo de Domínio)
+Cada subpacote representa um contexto delimitado de negócio (`account`, `profile`, `pet`, `image`, `terms`, `shelter`, `adoption`):
+- **Portas de Serviço (`*.services`):** Interfaces que expõem as capacidades do domínio (ex.: `FindAccount`, `CreatePetV2`, `FindProfile`, `FindImage`).
+- **Implementações de Domínio (`*.services.impl`):** Implementam as regras de negócio puras, orquestram persistência e validam invariantes.
+- **Entidades JPA (`*.entities`):** Mapeamentos relacionais com convenções estritas (UUIDs como PK, colunas auditáveis em snake_case, `@PrePersist` para validações de integridade).
+- **Repositórios JPA (`*.repositories`):** Extensões de `JpaRepository` e `JpaSpecificationExecutor` para consultas estruturadas.
+- **Specifications Modulares (`*.specifications`):** Predicados JPA modulares decompostos por responsabilidade única (básicos, texto, métricas, relacionamentos) compostos através de fachadas funcionais.
+
+### 3. `com.buddy.api.integrations` (Adaptador Secundário / ACL)
+- **Anti-Corruption Layer (ACL):** Isola os modelos internos da API das estruturas exigidas por provedores externos (como a `Manager API`).
+- **Clientes Declarativos (`@FeignClient`):** Interfaces OpenFeign para comunicação HTTP estruturada.
+- **Decodificadores de Erro (`CustomErrorDecoder`):** Interceptam respostas 4xx/5xx das APIs externas e convertem em exceções tipadas de integração.
+
+### 4. `com.buddy.api.commons` (Infraestrutura Técnica Compartilhada)
+- **Segurança (`*.configurations.security`):** Configuração do Spring Security 6+, `SecurityFilterChain`, `JwtAuthenticationFilter`, `CookieManager`, `BuddySecurityProperties` (CORS nativo).
+- **Controle de Taxa (`*.configurations.ratelimit`):** Anotação `@RateLimited`, `RateLimitAspect` (Bucket4j + Redis) com chaves flexíveis (IP / Email).
+- **Resiliência (`*.configurations.resilience`):** Políticas de Retry e Circuit Breaker via Resilience4j.
+- **Cache Seguro (`*.configurations.cache`):** `CacheConfig` com `RedisCacheManager` e validação polimórfica restrita no Jackson (`BasicPolymorphicTypeValidator`).
+- **Tratamento Global de Erros (`*.handlers`):** `GlobalExceptionHandler` (`@RestControllerAdvice`) que padroniza retornos RFC 7807 (`ProblemDetail`) ou payload canônico de erros.
 
 ---
 
-## Estrutura de Pacotes
+## 🎯 Benefícios Arquiteturais Consolidados
 
-A organização dos pacotes reflete a arquitetura em camadas e os contextos de negócio:
-
-### 1. `com.buddy.api.web` (Adaptador Primário)
-- **Responsabilidade**: Gerenciar a entrada de requisições HTTP.
-- **Componentes**:
-  - `@RestController`: Controladores que recebem requisições HTTP.
-  - **Requests**: Objetos de entrada (ex.: `AccountRequest`) validados com `@Valid`.
-  - **Mappers**: Usam MapStruct para converter requisições em DTOs de domínio.
-- **Restrições**:
-  - Não contém lógica de negócio.
-  - Apenas orquestra chamadas ao Domínio via Portas.
-- **Exemplo**: Recebe um POST `/accounts`, valida o payload e chama a porta `CreateAccount`.
-
-### 2. `com.buddy.api.domains` (Núcleo / Hexágono)
-- **Responsabilidade**: Encapsular a lógica de negócio, agnóstica de tecnologia.
-- **Subdivisão por Contexto**:
-  - Ex.: `account`, `pet`, `adoption`.
-- **Componentes**:
-  - **Interfaces/Portas** (`*.services`): Contratos públicos, como `FindAccount` ou `CreatePet`.
-  - **Implementações** (`*.services.impl`): Lógica de negócio, dependente apenas de Portas.
-  - **Entidades** (`*.entities`): Modelos de domínio (ex.: `AccountEntity`, `PetEntity`).
-  - **Repositórios** (`*.repositories`): Interfaces de persistência (Portas), implementadas pelo Spring Data JPA.
-- **Exemplo**: O serviço `CreateAccountImpl` valida regras de negócio e usa o `AccountRepository` para persistência.
-
-### 3. `com.buddy.api.integrations` (Adaptador Secundário)
-- **Responsabilidade**: Gerenciar integrações com sistemas externos.
-- **Componentes**:
-  - **Clientes Feign** (ex.: `ManagerClient`): Fazem chamadas HTTP a APIs externas.
-  - **Serviços de Integração**: Implementam a lógica de comunicação e tratamento de erros.
-- **Padrão Utilizado**: **Anti-Corruption Layer (ACL)**, traduzindo dados externos para o formato do Domínio.
-- **Exemplo**: O `ManagerClient` envia e-mails via Manager API, mapeando respostas para o modelo interno.
-- **Referência**: Veja a [documentação de integrações](https://github.com/hywenklis/buddy-api/wiki/Integra%C3%A7%C3%B5es-(Manager-API)).
-
-### 4. `com.buddy.api.commons` (Núcleo Técnico)
-- **Responsabilidade**: Fornecer infraestrutura técnica compartilhada.
-- **Componentes**:
-  - **Exceções**: Hierarquia de erros (ex.: `DomainException`).
-  - **Configurações**: Classes como `CacheConfig` e `SecurityConfig`.
-  - **Utilitários**: Ferramentas genéricas, como `PageableBuilder`.
-- **Exemplo**: A classe `DomainException` é usada por todas as camadas para lançar erros consistentes.
-
----
-
-## Benefícios da Arquitetura
-
-- **Manutenibilidade**: A separação clara entre camadas facilita alterações e refatorações.
-- **Testabilidade**: A lógica de negócio pode ser testada isoladamente, sem dependência de frameworks.
-- **Escalabilidade**: A estrutura por pacotes suporta uma transição futura para microsserviços.
-- **Flexibilidade**: Novas integrações ou tecnologias podem ser adicionadas sem impactar o Domínio.
-
----
-
-## Limitações
-
-- **Complexidade Inicial**: A configuração inicial pode ser mais trabalhosa devido à separação rigorosa.
-- **Monolito**: Embora modular, ainda é um monolito, o que pode limitar a escalabilidade horizontal em cenários de alta carga.
-- **Curva de Aprendizado**: Desenvolvedores novos podem precisar de tempo para entender a estrutura.
-
----
-
-## Referências
-
-- [Arquitetura Hexagonal](https://alistair.cockburn.us/hexagonal-architecture/)
-- [Clean Architecture](https://blog.cleancoder.com/uncle-bob/2012/08/13/the-clean-architecture.html)
-- [Spring Boot Documentation](https://spring.io/projects/spring-boot)
-- [Integrações - Manager API](https://github.com/hywenklis/buddy-api/wiki/Integra%C3%A7%C3%B5es-(Manager-API))
+- **100% Testabilidade Sem Efeitos Colaterais:** Toda classe de serviço pode ser testada isoladamente com mocks precisos (`eq(...)`, `argThat(...)`) e sem injeção oculta por reflexão.
+- **Resistência a Regressões em Queries:** Specifications modulares funcionais eliminam construções frágeis baseadas em strings soltas e queries manuais propensas a `NullPointerException`.
+- **Integridade Transacional Dual-Write Zero:** A revogação de tokens no Redis só é executada após o `COMMIT` bem-sucedido no PostgreSQL, prevenindo descompassos de estado.
+- **Evolução Fluida V1 → V2:** A criação limpa de endpoints V2 desacoplados permite que o frontend migre gradualmente sem quebrar consumidores legados.

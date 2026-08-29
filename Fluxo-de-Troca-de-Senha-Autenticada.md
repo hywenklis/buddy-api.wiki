@@ -1,77 +1,68 @@
-O fluxo de **Troca de Senha Autenticada** do **Buddy API** permite que usuários redefinam senhas quando já estão logados e conhecem a senha atual. O processo é um endpoint seguro (`/v1/accounts/password`) acessado com token JWT.
+O fluxo de **Troca de Senha Autenticada** do **Buddy API** permite que usuários já autenticados no sistema alterem suas credenciais com segurança. O endpoint seguro `PATCH /v1/accounts/password` exige o fornecimento da senha atual para confirmação de identidade antes de persistir a nova senha.
 
 ---
 
-## Princípios do Sistema
+## 🛡️ Princípios de Segurança
 
-- **Segurança Rigorosa**: Exige a verificação exata da senha anterior antes de permitir qualquer modificação.
-- **Revogação Total (Zero-Trust)**: Imediatamente após a troca, todos os tokens ativos daquele usuário são invalidados no Redis, forçando um novo login em todos os dispositivos.
-- **Isolamento de Domínio (Service-to-Service)**: O serviço `ChangePasswordServiceImpl` não acessa diretamente o `AccountRepository`. Ele depende dos serviços especializados `FindAccount` e `UpdateAccount` para manter as regras de negócio centralizadas.
-- **Auditoria**: O evento da troca de senha fica registrado em uma tabela própria de auditoria (`SecurityAuditEventEntity`).
+- **Confirmação Obrigatória da Senha Atual:** Validação criptográfica com BCrypt da senha vigente antes de aplicar qualquer alteração.
+- **Revogação Global de Sessões (Zero-Trust):** Imediatamente após a alteração no banco, todas as sessões ativas do usuário são invalidadas no Redis, forçando novo login em todos os dispositivos.
+- **Sincronização Transacional Pós-Commit:** A revogação no Redis é executada via `@TransactionalEventListener(phase = AFTER_COMMIT)`, evitando invalidação de cache caso a transação no PostgreSQL seja revertida.
+- **Isolamento Estrito de Domínio:** O controlador e os serviços de troca de senha operam exclusivamente através das portas de domínio `FindAccount` e `UpdateAccount`, sem acoplamento direto a repositórios JPA.
+- **Trilha de Auditoria:** Registro de evento de segurança em tabela dedicada (`SecurityAuditEventEntity`).
 
 ---
 
-## Fluxo de Troca de Senha
-
-O diagrama de sequência abaixo detalha o processo de validação, alteração e revogação.
+## 🔄 Fluxo Sequencial
 
 ```mermaid
 sequenceDiagram
-    participant C as Cliente (App)
+    autonumber
+    participant C as 💻 Cliente Web (Logado)
     participant AC as ChangePasswordController
     participant CPS as ChangePasswordService
     participant FA as FindAccount (Service)
     participant UA as UpdateAccount (Service)
-    participant JRM as JwtRevocationManager
-    participant TM as EmailSender
-    participant AE as SecurityAuditEventRepository
+    participant SAR as SecurityAuditEventRepository
+    participant EP as ApplicationEventPublisher
+    participant TEL as TransactionalEventListener (AFTER_COMMIT)
+    participant TBS as TokenBlocklistService
+    participant ES as EmailSender (@Async)
 
-    %% Fase Única: Alteração
-    rect rgb(240, 248, 255)
-    Note over C, AE: Troca de Senha via JWT
-    C->>AC: PATCH /v1/accounts/password (current_password, new_password) + JWT
+    C->>AC: PATCH /v1/accounts/password { currentPassword, newPassword } + JWT
     AC->>CPS: changePassword(userEmail, request)
     CPS->>FA: findByEmail(userEmail)
     FA-->>CPS: AccountEntity
     
-    CPS->>CPS: valida current_password contra hash salvo
-    alt Senha Incorreta
-        CPS-->>AC: InvalidCurrentPasswordException
+    CPS->>CPS: Valida currentPassword com PasswordEncoder
+    alt Senha Atual Incorreta
+        CPS-->>AC: InvalidCurrentPasswordException (HTTP 400)
         AC-->>C: 400 Bad Request
     else Senha Correta
-        CPS->>UA: updatePassword(AccountEntity, new_password)
-        UA-->>CPS: AccountEntity atualizado
+        CPS->>UA: updatePassword(account, newEncodedPassword)
+        UA-->>CPS: AccountEntity atualizado no PostgreSQL
         
-        CPS->>JRM: revokeAllTokensForUser(userEmail)
-        Note right of JRM: Limpa cache e lista negra no Redis
-        
-        CPS->>AE: salva SecurityAuditEvent (tipo: PASSWORD_CHANGED)
-        
-        CPS-)TM: sendPasswordChangedEmailAsync(userEmail)
+        CPS->>SAR: save(SecurityAuditEvent(PASSWORD_CHANGED, accountId))
+        CPS->>EP: publishEvent(PasswordChangedEvent(userEmail))
+        CPS-)ES: sendPasswordChangedNotificationAsync(userEmail)
         
         CPS-->>AC: void
         AC-->>C: 204 No Content
-    end
+
+        Note over TEL, TBS: Execução Pós-Commit no PostgreSQL
+        EP->>TEL: handlePasswordChangedEvent(event)
+        TEL->>TBS: revokeAllUserTokens(userEmail)
     end
 ```
 
-### Explicação do Fluxo
-
-**Fase Única: Alteração (`/v1/accounts/password`)**
-1. O cliente, logado, envia a requisição contendo sua senha antiga e a nova desejada.
-2. O controller repassa o e-mail (extraído do Spring Security Token) para o serviço.
-3. **Isolamento de Domínio**: Em vez de fazer query no BD, usa-se a interface do serviço correspondente `FindAccount` para obter a entidade real.
-4. Se a senha antiga estiver correta, o serviço `UpdateAccount` atua e criptografa a nova senha, persistindo no banco.
-5. Em seguida, os tokens do usuário são apagados através do `JwtRevocationManager`.
-6. Um evento de segurança do tipo `PASSWORD_CHANGED` é inserido usando o repositório de Auditoria.
-7. O usuário recebe um e-mail informando que as sessões dele caíram e que a senha foi redefinida com sucesso.
-8. Status `204 No Content` indica sucesso sem retorno de corpo.
-
 ---
 
-## Benefícios Arquiteturais
+## 🧩 Componentes do Domínio
 
-- **Desacoplamento Limpo**: Evita repetições do CRUD e lógica complexa nas regras de senhas através do padrão Hexagonal de usar *interfaces injetadas* ao invés dos repositórios nativos (JPA).
-- **Trilha de Auditoria**: Qualquer alteração comprometedora fica rastreável.
-- **Segurança Ativa**: A quebra forçada da sessão via revogação global dos tokens JWT impede que janelas de acesso permaneçam abertas em outros computadores, mitigando sequestros de sessão ativos.
+### 1. `ChangePasswordController`
+Ponto de entrada protegido pelo Spring Security (`@AuthenticationPrincipal`). Extrai o e-mail do usuário autenticado a partir do token JWT e delega a requisição validada ao serviço.
 
+### 2. `ChangePasswordServiceImpl`
+Orquestra a regra de negócio de verificação da senha antiga, hash da nova senha com BCrypt, emissão de eventos transacionais e registro de auditoria.
+
+### 3. `SecurityAuditEventEntity`
+Entidade de auditoria responsável por rastrear a data, tipo de evento de segurança (`PASSWORD_CHANGED`), IP de origem e identificador da conta para conformidade e segurança.

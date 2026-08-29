@@ -1,197 +1,168 @@
-O sistema de autenticação do **Buddy API** utiliza **Spring Security** com **JWT (JSON Web Tokens)** e **Cookies HttpOnly** para garantir segurança e flexibilidade. Ele suporta dois tipos de clientes:
+O sistema de autenticação e segurança do **Buddy API** é baseado em **Spring Security 6+**, **JWT (JSON Web Tokens)** stateless, **Cookies HttpOnly**, controle de taxa distribuído (**Bucket4j + Redis**) e **CORS Nativo**.
 
-- **Clientes Web (Browser)**: Recebem tokens em cookies `HttpOnly` e `Secure`, protegendo contra ataques XSS.
-- **Clientes Mobile/Scripts**: Recebem tokens no corpo da resposta JSON e devem enviá-los no header `Authorization: Bearer <token>`.
-
-O design prioriza **segurança**, **escalabilidade** e **facilidade de uso**, adaptando-se dinamicamente ao tipo de cliente por meio de detecção de origem.
+O design foi estruturado para fornecer máxima proteção contra ataques comuns da web (como XSS, CSRF, IDOR e Força Bruta), permitindo consumo transparente tanto por navegadores (Frontend Web Next.js) quanto por aplicativos mobile e ferramentas externas.
 
 ---
 
-## Princípios do Sistema
+## 🛡️ Pilares de Segurança
 
-- **Segurança**: Uso de cookies `HttpOnly` e `Secure` para clientes web e validação rigorosa de JWTs.
-- **Flexibilidade**: Suporte a múltiplos tipos de clientes (web, mobile, scripts) com fluxos adaptados.
-- **Separação de Responsabilidades**: Componentes modulares (ex.: `JwtAuthenticationFilter`, `CookieManager`) com funções específicas.
-- **Configurabilidade**: Lista de origens permitidas (`auth.allowed-origins`) definida no `application.yml`.
+1. **Tokens Stateless com Proteção XSS:**
+   - **Access Token:** JWT de curta duração (ex.: 15 minutos) contendo claims essenciais (`sub` [accountId], `roles` [ROLE_USER, ROLE_SHELTER, ROLE_ADMIN], `scopes` [SCOPE_VERIFIED]).
+   - **Refresh Token:** JWT de longa duração (ex.: 7 dias) assinado criptograficamente.
+   - **Cookies HttpOnly & Secure:** O `CookieManager` injeta automaticamente os tokens em cookies com flags `HttpOnly`, `Secure` e `SameSite=Lax`. Isso impede que scripts maliciosos injetados no cliente (XSS) tenham acesso aos tokens.
+2. **CORS Nativo Type-Safe:**
+   - O controle de origens permitidas é gerenciado nativamente pelo Spring através da propriedade `buddy.security.cors.allowed-origins` mapeada no record `@ConfigurationProperties` `BuddySecurityProperties`.
+   - Não há dependência de cabeçalhos manuais ou UUIDs secretos expostos no frontend (`X-Origin-Code`).
+3. **Rate Limiting Distribuído (Bucket4j + Redis):**
+   - Endpoints sensíveis são protegidos pela anotação `@RateLimited(useIp = true)` interceptada via AOP. Se o limite de requisições por IP for ultrapassado, a requisição é barrada imediatamente retornando `HTTP 429 Too Many Requests`.
+4. **Controle de Acesso Baseado em Papéis e Escopo (RBAC):**
+   - `@PreAuthorize` granular para verificar tanto papéis de negócio (`hasRole('SHELTER')`, `hasRole('ADMIN')`) quanto confirmação de conta (`hasAuthority('SCOPE_VERIFIED')`).
+5. **Revogação Resiliente de Sessões:**
+   - `TokenBlocklistService` gerencia a invalidação de tokens no Redis. Para tolerar oscilações de rede no Redis, o serviço conta com `@Retry(name = "tokenBlocklist")` do **Resilience4j** e logs estruturados de fallback.
+6. **Sincronização Pós-Commit:**
+   - Eventos de redefinição ou alteração de senha utilizam `@TransactionalEventListener(phase = AFTER_COMMIT)`, garantindo que a revogação de tokens no Redis só ocorra após a transação no PostgreSQL ser persistida com sucesso.
 
 ---
 
-## Fluxo de Login
+## 🔄 Fluxo de Autenticação (Login)
 
-O diagrama de sequência abaixo detalha o processo de autenticação, desde a requisição do cliente até a resposta com tokens.
+O diagrama abaixo detalha o ciclo completo de login, validação de credenciais, geração de tokens e fixação de cookies:
 
 ```mermaid
 sequenceDiagram
-    participant C as Cliente (Web/Mobile)
+    autonumber
+    participant C as 💻 Cliente Web (Browser / Axios)
     participant AC as AuthController
+    participant RLA as RateLimitAspect (Bucket4j + Redis)
     participant AS as AuthService
-    participant SM as Spring AuthManager
+    participant SM as Spring AuthenticationManager
     participant CUD as CustomUserDetailsService
     participant JWT as JwtUtil
     participant CM as CookieManager
-    participant CD as ClientTypeDetector
     participant Resp as HttpServletResponse
 
-    C->>AC: POST /v1/auth/login (email, senha)
+    C->>AC: POST /v1/auth/login { email, password }
+    AC->>RLA: Intercepta @RateLimited (valida IP)
+    alt Rate Limit Excedido
+        RLA-->>C: 429 Too Many Requests
+    else Rate Limit OK
+        RLA->>AC: Prossegue execução
+    end
+
     AC->>AS: authenticate(authDto)
-    AS->>SM: authenticate(email, senha)
+    AS->>SM: authenticate(UsernamePasswordAuthenticationToken)
     SM->>CUD: loadUserByUsername(email)
-    CUD-->>SM: UserDetails (roles)
-    SM-->>AS: Autenticação OK
+    CUD-->>SM: UserDetails (roles, SCOPE_VERIFIED)
+    SM-->>AS: Authentication válida
 
     AS->>JWT: generateAccessToken(userDetails)
-    JWT-->>AS: accessToken
+    JWT-->>AS: accessToken (15 min)
     AS->>JWT: generateRefreshToken(userDetails)
-    JWT-->>AS: refreshToken
+    JWT-->>AS: refreshToken (7 dias)
 
-    AS-->>AC: AuthDto (tokens, perfis)
-    AC->>CM: handleCookies(request, response, tokens)
-    CM->>CD: detectClientType(request)
-    CD-->>CM: ClientType (WEB/MOBILE/UNKNOWN)
+    AS-->>AC: AuthDto (tokens, perfis, accountId)
+    
+    AC->>CM: addAuthCookies(response, tokens)
+    CM->>Resp: Set-Cookie: access_token=...; HttpOnly; Secure; SameSite=Lax
+    CM->>Resp: Set-Cookie: refresh_token=...; HttpOnly; Secure; SameSite=Lax
 
-    alt Cliente Web
-        CM->>Resp: setCookie("access_token", HttpOnly, Secure)
-        CM->>Resp: setCookie("refresh_token", HttpOnly, Secure)
-    else Cliente Mobile/Script
-        CM->>Resp: Invalida cookies existentes
-    end
-
-    CM-->>AC: void
-    AC-->>C: 200 OK (Body: tokens, perfis | Header: Set-Cookie)
+    AC-->>C: 200 OK { accessToken, refreshToken, profiles, accountId }
 ```
 
-### Explicação do Fluxo
-1. O cliente envia uma requisição `POST /v1/auth/login` com `email` e `senha`.
-2. O `AuthController` delega a autenticação ao `AuthService`.
-3. O `AuthService` usa o `Spring AuthManager` para validar as credenciais, consultando o `CustomUserDetailsService`.
-4. Após autenticação bem-sucedida, o `JwtUtil` gera os tokens `access_token` e `refresh_token`.
-5. O `CookieManager`, com auxílio do `ClientTypeDetector`, decide se os tokens serão enviados em cookies (para clientes web) ou no corpo da resposta (para mobile/scripts).
-6. A resposta inclui os tokens e os perfis do usuário, com cookies configurados adequadamente para clientes web.
-
 ---
 
-## Componentes Chave
+## 🚪 Fluxo de Logout e Invalidação de Sessão
 
-### 1. `JwtAuthenticationFilter` (Filtro de Autenticação)
-- **Responsabilidade**: Proteger endpoints autenticados, validando JWTs em cada requisição.
-- **Funcionamento**:
-  - Extrai o JWT do header `Authorization: Bearer <token>`.
-  - Se não encontrado, tenta extrair do cookie `access_token` (para clientes web).
-  - Valida o token usando `JwtUtil`.
-  - Define o objeto `Authentication` no `SecurityContextHolder` para autorizar a requisição.
-- **Exemplo**: Uma requisição a `/v1/accounts` é interceptada e só prossegue se o token for válido.
-
-### 2. `CookieManager` (Gerenciador de Cookies)
-- **Responsabilidade**: Configurar ou invalidar cookies com base no tipo de cliente.
-- **Funcionamento**:
-  - Usa o `ClientTypeDetector` para identificar o tipo de cliente.
-  - Para clientes web: Define cookies `HttpOnly` e `Secure` para `access_token` e `refresh_token`.
-  - Para clientes mobile/scripts: Invalida quaisquer cookies existentes.
-- **Exemplo**: Após login, um cliente web recebe `Set-Cookie: access_token=...; HttpOnly; Secure`.
-
-### 3. `ClientTypeDetector` (Detector de Tipo de Cliente)
-- **Responsabilidade**: Identificar o tipo de cliente (WEB, MOBILE, TOOLS, UNKNOWN).
-- **Funcionamento**:
-  - Lê o header `Origin` da requisição.
-  - Compara com a lista de origens permitidas (`auth.allowed-origins`) no `application.yml`.
-  - Retorna o tipo de cliente para o `CookieManager`.
-- **Exemplo**: Um `Origin: https://buddy-web.com` é classificado como `WEB`.
-
-### 4. `JwtUtil` (Utilitário de JWT)
-- **Responsabilidade**: Gerar e validar tokens JWT.
-- **Funcionamento**:
-  - Gera `access_token` (curta duração, ex.: 15 minutos) e `refresh_token` (longa duração, ex.: 7 dias).
-  - Valida tokens verificando assinatura, expiração e integridade.
-- **Exemplo**: Gera um token com payload `{sub: userId, roles: [ROLE_USER]}`.
-
-### 5. `AuthService` (Serviço de Autenticação)
-- **Responsabilidade**: Orquestrar o processo de autenticação e geração de tokens.
-- **Funcionamento**:
-  - Coordena chamadas ao `Spring AuthManager` e `JwtUtil`.
-  - Retorna um `AuthDto` com tokens e perfis do usuário.
-- **Exemplo**: Autentica um usuário e retorna `{accessToken, refreshToken, roles}`.
-
----
-
-## Configuração no `application.yml`
-
-```yaml
-auth:
-  allowed-origins:
-    web: ["https://buddy-web.com", "https://tools.buddy.com"]
-    mobile: ["https://mobile.buddy.com"]
-  jwt:
-    secret: "<chave-secreta>"
-    access-token-expiration: 900000 # 15 minutos
-    refresh-token-expiration: 604800000 # 7 dias
-```
-
-- **`allowed-origins`**: Define as origens confiáveis para detecção de clientes.
-- **`jwt.secret`**: Chave para assinatura dos tokens.
-- **`expiration`**: Configura a validade dos tokens.
-
----
-
-## Benefícios do Sistema
-
-- **Segurança**: Cookies `HttpOnly` e `Secure` protegem contra XSS; JWTs assinados evitam falsificação.
-- **Flexibilidade**: Suporte a clientes web e mobile com fluxos distintos.
-- **Escalabilidade**: Tokens stateless (sem armazenamento no servidor) permitem escalabilidade horizontal.
-- **Manutenibilidade**: Componentes modulares facilitam testes e alterações.
-
----
-
-## Limitações
-
-- **Complexidade de Cookies**: A gestão de cookies para clientes web adiciona overhead.
-- **Dependência de Configuração**: Erros em `auth.allowed-origins` podem afetar a detecção de clientes.
----
-
-## Diagrama de Componentes
-
-O diagrama abaixo mostra como os componentes de autenticação interagem dentro do Buddy API.
+O endpoint `POST /v1/auth/logout` limpa os cookies do cliente e adiciona o token atual à lista de revogação no Redis:
 
 ```mermaid
-graph TD
-    subgraph Camada_Web
-        AC[AuthController]
-        JAF[JwtAuthenticationFilter]
-    end
-    subgraph Camada_Servicos
-        AS[AuthService]
-        CM[CookieManager]
-        CD[ClientTypeDetector]
-        JWT[JwtUtil]
-    end
-    subgraph Spring_Security
-        SM[Spring AuthManager]
-        CUD[CustomUserDetailsService]
-    end
+sequenceDiagram
+    autonumber
+    participant C as 💻 Cliente Web
+    participant AC as AuthController
+    participant TBS as TokenBlocklistService (Resilience4j)
+    participant Redis as ⚡ Redis
+    participant CCI as ClearCookiesInterceptor
+    participant Resp as HttpServletResponse
 
-    AC -->|Chama| AS
-    AC -->|Usa| CM
-    JAF -->|Valida| JWT
-    AS -->|Autentica| SM
-    SM -->|Consulta| CUD
-    AS -->|Gera Tokens| JWT
-    CM -->|Consulta| CD
-    JAF -->|Define| SM
+    C->>AC: POST /v1/auth/logout (Cookie: access_token=...)
+    AC->>TBS: blockToken(token, expiration)
+    TBS->>Redis: SETEX blocklist:token <ttl> "revoked"
+    
+    AC->>CCI: clearCookies(response)
+    CCI->>Resp: Set-Cookie: access_token=; Max-Age=0; Path=/
+    CCI->>Resp: Set-Cookie: refresh_token=; Max-Age=0; Path=/
 
-    style AC fill:#D6EAF8,stroke:#333
-    style JAF fill:#D6EAF8,stroke:#333
-    style AS fill:#F9E79F,stroke:#333
-    style CM fill:#F9E79F,stroke:#333
-    style CD fill:#F9E79F,stroke:#333
-    style JWT fill:#F9E79F,stroke:#333
-    style SM fill:#D5F5E3,stroke:#333
-    style CUD fill:#D5F5E3,stroke:#333
+    AC-->>C: 204 No Content
 ```
 
 ---
 
-## Referências
+## 🛡️ Matriz de Permissões e Proteção de Rotas
 
-- [Spring Security Documentation](https://spring.io/projects/spring-security)
-- [JWT Introduction](https://jwt.io/introduction)
-- [HttpOnly Cookies](https://owasp.org/www-community/HttpOnly)
-- [Buddy API Wiki](https://github.com/hywenklis/buddy-api/wiki)
+As permissões do sistema são configuradas no `SecurityConfig` e refinadas via `@PreAuthorize` nos controladores:
+
+| Rota / Endpoint | Método | Autenticação | Papéis / Escopos Necessários | Descrição |
+|---|---|---|---|---|
+| `/v1/auth/login` | `POST` | Pública | Nenhuma (Rate Limited por IP) | Autenticação e geração de tokens |
+| `/v1/auth/refresh` | `POST` | Pública | Refresh Token válido | Renovação de Access Token |
+| `/v1/auth/logout` | `POST` | Autenticada | Qualquer usuário autenticado | Limpeza de cookies e revogação |
+| `/v1/accounts/register` | `POST` | Pública | Nenhuma | Cadastro de nova conta |
+| `/v1/accounts/verifications/request` | `POST` | Autenticada | Usuário ativo | Solicitação de e-mail de ativação |
+| `/v1/accounts/verifications/confirm` | `POST` | Pública | Token UUID válido | Confirmação de conta (`SCOPE_VERIFIED`) |
+| `/v1/accounts/password/forgot` | `POST` | Pública | Nenhuma (Rate Limited) | Solicitação de recuperação |
+| `/v1/accounts/password/reset` | `POST` | Pública | Token UUID válido (Rate Limited) | Redefinição de senha |
+| `/v1/accounts/password` | `PATCH` | Autenticada | Usuário logado | Troca de senha autenticada |
+| `/v1/terms/active` | `GET` | Pública | Nenhuma | Consulta da versão ativa dos Termos |
+| `/v1/shelters/register` | `POST` | Autenticada | `SCOPE_VERIFIED` | Criação de perfil de abrigo |
+| `/v1/pets/register` | `POST` | Autenticada | `ROLE_SHELTER` + `SCOPE_VERIFIED` | Cadastro de animal (Legado V1) |
+| `/v2/pets` | `GET` | Pública | Nenhuma | Catálogo público paginado (`PageResponse`) |
+| `/v2/pets/{id}` | `GET` | Pública | Nenhuma | Detalhes públicos e galeria do pet |
+| `/v2/pets` | `POST` | Autenticada | `ROLE_SHELTER` + `SCOPE_VERIFIED` | Cadastro de pet V2 (Guardião do Token) |
+| `/v2/pets/{id}` | `PUT` | Autenticada | Guardião Dono ou `ROLE_ADMIN` | Edição com proteção IDOR |
+
+---
+
+## ⚙️ Configuração no `application.yml`
+
+```yaml
+buddy:
+  security:
+    cors:
+      allowed-origins:
+        - "http://localhost:3000"
+        - "https://buddy.app"
+    jwt:
+      secret: "${JWT_SECRET}"
+      access-token-expiration: 900000 # 15 minutos (em ms)
+      refresh-token-expiration: 604800000 # 7 dias (em ms)
+  rate-limit:
+    capacity: 10
+    refill-tokens: 10
+    refill-duration-seconds: 60
+
+resilience4j:
+  retry:
+    instances:
+      tokenBlocklist:
+        max-attempts: 3
+        wait-duration: 500ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+```
+
+---
+
+## 🧩 Componentes Principais
+
+### 1. `JwtAuthenticationFilter`
+Intercepta requisições HTTP e extrai o token JWT prioritariamente do cookie `access_token` e alternativamente do cabeçalho `Authorization: Bearer <token>`. Valida a assinatura, expiração e consulta o `TokenBlocklistService` para garantir que o token não foi revogado antes de alimentar o `SecurityContextHolder`.
+
+### 2. `CookieManager`
+Utilitário responsável por fixar e invalidar cookies de sessão HTTP de forma padronizada, garantindo atributos `HttpOnly`, `Secure` e `SameSite=Lax`.
+
+### 3. `RateLimitAspect`
+Componente AOP que intercepta métodos anotados com `@RateLimited`. Extrai a chave de limite (IP remoto via `HttpRequestExtractor` ou E-mail via SpEL) e consulta os baldes de fichas no Redis gerenciados pelo **Bucket4j**.
+
+### 4. `TokenBlocklistService`
+Encapsula o armazenamento de tokens revogados no Redis com TTL correspondente ao tempo restante do token JWT. Protegido com `@Retry` do Resilience4j para evitar falhas em oscilações transitórias de rede.
