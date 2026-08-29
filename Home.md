@@ -1,57 +1,84 @@
-# 🐾 Buddy API — Wiki Técnica
+# 🐾 Buddy API — Documentação Técnica da Wiki
 
-Bem-vindo à documentação técnica oficial da **Buddy API**, a plataforma open source que conecta abrigos e tutores para promover a adoção responsável de animais.
+Bem-vindo à wiki técnica oficial da **Buddy API**, o backend open source da plataforma Buddy voltada para a gestão de abrigos, catálogo de animais e processos de adoção responsável.
 
-Esta wiki centraliza as decisões arquiteturais, fluxos de autenticação, catálogo de endpoints, modelo de dados relacional e padrões de qualidade do ecossistema.
-
----
-
-## 🚀 Visão Geral do Sistema
-
-A **Buddy API** é um backend robusto desenvolvido em **Java 21** e **Spring Boot 4.0.1**, construído com **Gradle** e estruturado em uma **Arquitetura em Camadas por Domínio** (Package-by-Domain) com limites estritos inspirados em Hexagonal e Clean Architecture.
-
-- **Status Atual:** 🟢 Modelo V2 ativo, API REST de Pets V2 concluída, CORS nativo, Rate Limiting distribuído e cobertura de testes em 100%.
-- **Repositório:** [`github.com/hywenklis/buddy-api`](https://github.com/hywenklis/buddy-api)
-- **Frontend Oficial:** [`github.com/genesluna/buddy-client`](https://github.com/genesluna/buddy-client) (Next.js 15 App Router · FSD)
-
----
-
-## 📋 Sumário da Documentação
-
-Navegue pelas seções técnicas abaixo:
-
-### 🏛️ Arquitetura e Engenharia
-- [Arquitetura da Aplicação](Arquitetura-da-Aplicação) — Organização em camadas por domínio, portas/adaptadores e isolamento de serviços.
-- [Modelo de Dados e Evolução](Modelo-de-Dados-e-Evolução) — Schema PostgreSQL, entidades JPA, migrações Flyway e evolução V1 → V2.
-- [Cache e Serialização (Redis)](Cache-e-Serializacao) — Configuração Jackson segura, proteção contra polimorfismo, rate limiting distribuído e eventos pós-commit.
-- [Padrões de Testes e Qualidade](Padroes-de-Testes-e-Qualidade) — TDD rigoroso, erradicação de `any()`, dados dinâmicos, Testcontainers e 100% de cobertura.
-- [Débitos Técnicos e Evoluções](Débitos-Técnicos-e-Evoluções) — Registro de débitos técnicos, status de refatorações e roadmap arquitetural.
-
-### 🔐 Segurança e Autenticação
-- [Fluxo de Autenticação e Segurança](Fluxo-de-Autenticação-e-Segurança) — JWT, cookies HttpOnly, CORS nativo, RBAC e proteção de rotas.
-- [Fluxo de Recuperação de Senha](Fluxo-de-Recuperação-de-Senha) — Solicitação de token de uso único no Redis, Rate Limiting e eventos de revogação.
-- [Fluxo de Troca de Senha Autenticada](Fluxo-de-Troca-de-Senha-Autenticada) — Validação de senha atual, revogação global de tokens e auditoria.
-- [Fluxo de Verificação de E-mail](Fluxo-de-Verificação-de-E-mail) — Validação canônica de conta, tokens temporários e envio assíncrono via ACL.
-
-### 🐾 Catálogo e Domínios
-- [Catálogo e Endpoints — Pets V2](Catalogo-e-Endpoints-Pets-V2) — Nova API REST `/v2/pets`, `PageResponse<T>`, Specifications modulares, galeria ordenada e autorização IDOR.
-- [Integrações (Manager API)](Integrações-(Manager-API)) — Anti-Corruption Layer (ACL), clientes Feign, tratamento de erros e envio de notificações.
+Esta wiki documenta **exclusivamente a engenharia da API REST** (`buddy-api`), incluindo arquitetura em camadas por domínio, contratos de endpoints, modelo de dados relacional, infraestrutura de segurança e fluxos de negócio.
 
 ---
 
 ## 🛠️ Stack Tecnológica
 
-| Componente | Tecnologia / Ferramenta |
-|---|---|
-| **Linguagem & Runtime** | Java 21 (LTS) |
-| **Framework Base** | Spring Boot 4.0.1 |
-| **Build & Dependências** | Gradle |
-| **Banco de Dados Relacional** | PostgreSQL 15 |
-| **Migrações de Schema** | Flyway |
-| **Cache & Sessão Distribuída** | Redis (Lettuce) |
-| **Rate Limiting** | Bucket4j + Redis AOP |
-| **Resiliência & Tolerância a Falhas** | Resilience4j (@Retry, Fallback) |
-| **Mapeamento Objeto-DTO** | MapStruct (Constructor Injection) |
-| **Documentação de API** | OpenAPI 3 / Swagger-UI |
-| **Testes Automatizados** | JUnit 5 · Mockito · AssertJ · Testcontainers · WireMock |
-| **Análise Estática & Cobertura** | Checkstyle · PMD · SpotBugs · JaCoCo (100% coverage gate) · Codecov v5 |
+- **Linguagem & Runtime:** Java 21 (LTS)
+- **Framework Base:** Spring Boot 4.0.1
+- **Gerenciador de Build:** Gradle
+- **Banco de Dados Relacional:** PostgreSQL 15 com controle de versões pelo Flyway
+- **Cache & Sessão Distribuída:** Redis 7 (Lettuce)
+- **Controle de Taxa:** Bucket4j + Redis AOP
+- **Tolerância a Falhas:** Resilience4j (@Retry, CircuitBreaker, Fallbacks)
+- **Mapeamento de Objetos:** MapStruct (Constructor Injection)
+- **Documentação de Contratos:** OpenAPI 3 / Swagger-UI
+- **Testes & Qualidade:** JUnit 5, AssertJ, Mockito, Testcontainers (PostgreSQL/Redis), WireMock, JaCoCo (100% de cobertura)
+
+---
+
+## 🗺️ Mapa de Navegação da Wiki
+
+```
+buddy-api.wiki/
+├── 🌐 Endpoints/                       # Catálogo completo de rotas REST
+│   ├── authentication.md               # Login, Refresh Token e Logout
+│   ├── accounts.md                     # Cadastro, Senha, Verificação e Reset
+│   ├── profiles.md                     # Gestão de perfis (USER, SHELTER, ADMIN)
+│   ├── shelters.md                     # Cadastro e vinculação de abrigos
+│   ├── pets-v2.md                      # Catálogo V2, PageResponse, filtros e galeria
+│   ├── pets-v1-legacy.md               # Endpoints legados V1 e plano de depreciação
+│   └── terms.md                        # Consulta e ativação de Termos de Uso
+│
+├── 🏛️ Architecture/                    # Decisões e padrões de engenharia
+│   ├── overview.md                     # Arquitetura em camadas por domínio (Package-by-Domain)
+│   ├── authentication-and-security.md  # Spring Security, JWT, CORS nativo e RBAC
+│   ├── caching-and-resilience.md       # Redis, Jackson Type-Safety, Bucket4j e AFTER_COMMIT
+│   ├── integrations.md                 # Anti-Corruption Layer (ACL) e OpenFeign
+│   ├── testing-and-quality.md          # Guardrails de TDD, erradicação de any() e 100% coverage
+│   └── technical-debt.md               # Roadmap técnico e registro de débitos
+│
+├── 🗄️ Schemas/                         # Modelo de dados relacional e entidades JPA
+│   ├── account-and-profile.md          # account, profile, address, auditoria
+│   ├── pet-v2-and-image.md             # pet_v2, image (XOR constraint) e enums
+│   ├── adoption.md                     # adoption_request_v2, questionários, histórico
+│   └── legacy-v1.md                    # Schemas legados V1 e migrations de migração
+│
+└── 🔄 Flows/                            # Diagramas de sequência e fluxos operacionais
+    ├── authentication-flow.md          # Ciclo completo de autenticação e revogação
+    ├── email-verification-flow.md      # Validação canônica, tokens e SCOPE_VERIFIED
+    ├── password-recovery-flow.md       # Esqueci a senha, single-use token e consistência ACID
+    ├── password-change-flow.md         # Troca de senha autenticada e revogação Zero-Trust
+    └── pets-v2-management-flow.md      # Busca modular, resolução de guardião e IDOR
+```
+
+---
+
+## 🚀 Guia de Início Rápido para Desenvolvedores
+
+### Pré-requisitos
+- JDK 21 instalado
+- Docker e Docker Compose (para Testcontainers e banco local)
+
+### Build e Execução de Testes
+```bash
+# Executar a suíte de testes com validação estática e relatório JaCoCo
+./gradlew clean check jacocoTestReport
+
+# Compilar e gerar pacote da aplicação
+./gradlew clean build
+```
+
+---
+
+## 📌 Links Rápidos
+
+- [Endpoints de Pets V2](endpoints/pets-v2)
+- [Padrões de Testes e Qualidade](architecture/testing-and-quality)
+- [Arquitetura da Aplicação](architecture/overview)
+- [Autenticação e Segurança](architecture/authentication-and-security)
+- [Modelo Relacional V2](schemas/pet-v2-and-image)
